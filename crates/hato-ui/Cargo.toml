@@ -1,0 +1,13 @@
+[package]
+name = "hato-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hato-domain = { path = "../hato-domain" }
+rune = { workspace = true }
+rune-kit = { workspace = true }
+sha2 = { workspace = true }
+
+[build-dependencies]
+sha2 = { workspace = true }

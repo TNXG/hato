@@ -1,0 +1,9 @@
+[package]
+name = "hato-filter"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hato-domain = { path = "../hato-domain" }
+hato-store = { path = "../hato-store" }
+thiserror.workspace = true

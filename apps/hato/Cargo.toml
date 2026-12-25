@@ -1,0 +1,19 @@
+[package]
+name = "hato"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "hato"
+path = "src/main.rs"
+
+[dependencies]
+hato-domain = { path = "../../crates/hato-domain" }
+hato-mime = { path = "../../crates/hato-mime" }
+hato-store = { path = "../../crates/hato-store" }
+hato-filter = { path = "../../crates/hato-filter" }
+hato-proto = { path = "../../crates/hato-proto" }
+hato-ui = { path = "../../crates/hato-ui" }
+hato-secret = { path = "../../crates/hato-secret" }
+rune = { workspace = true }
+tokio = { workspace = true }

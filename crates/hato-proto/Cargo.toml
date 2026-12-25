@@ -1,0 +1,30 @@
+[package]
+name = "hato-proto"
+version.workspace = true
+edition.workspace = true
+description = "Mail backend trait, local maildir backend, and real async IMAP/SMTP TLS + OAuth2 protocol clients for hato"
+license = "MIT"
+
+[dependencies]
+hato-domain = { path = "../hato-domain" }
+hato-mime = { path = "../hato-mime" }
+hato-secret = { path = "../hato-secret" }
+tokio.workspace = true
+tokio-rustls.workspace = true
+rustls.workspace = true
+webpki-roots.workspace = true
+base64.workspace = true
+sha2.workspace = true
+rand.workspace = true
+url.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+io-proxy = { version = "0.3", default-features = false, features = ["http", "socks5"] }
+percent-encoding = "2"
+tokio = { workspace = true, features = ["process"] }
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,16 @@
+[package]
+name = "hato-secret"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hato-domain = { path = "../hato-domain" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+rand.workspace = true
+base64.workspace = true
+thiserror.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"

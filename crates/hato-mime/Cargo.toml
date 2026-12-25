@@ -1,0 +1,13 @@
+[package]
+name = "hato-mime"
+version = "0.1.0"
+edition = "2024"
+description = "Standalone MIME parser, HTML reader sanitizer, and RFC 5322 builder for hato"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[lints.rust]
+unsafe_code = "forbid"

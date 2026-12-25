@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <linearGradient id="wing-sky" x1="268" y1="114" x2="454" y2="398" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#84C5E4"/>
+      <stop offset="100%" stop-color="#69AED1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Transparent-background brand symbol: dusty lavender (#7777AA) + sky blue (#77BBDD) -->
+  <!-- Left grounded wing-fold -->
+  <path d="M 58 196
+           C 58 179, 77 169, 91 178
+           L 234 249
+           C 240 252, 244 259, 244 267
+           V 379
+           C 244 396, 225 406, 211 397
+           L 68 326
+           C 62 323, 58 316, 58 308
+           V 196 Z"
+        fill="#7777AA"/>
+
+  <!-- Right ascending wing-fold -->
+  <path d="M 268 267
+           C 268 260, 271 253, 277 248
+           L 420 124
+           C 434 112, 454 122, 454 140
+           V 251
+           C 454 258, 451 265, 445 270
+           L 302 394
+           C 288 406, 268 396, 268 378
+           V 267 Z"
+        fill="url(#wing-sky)"/>
+</svg>

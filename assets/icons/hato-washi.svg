@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <defs>
+    <!-- Soft Japanese warm-white paper plate -->
+    <linearGradient id="plate-washi" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FAF9F6"/>
+      <stop offset="100%" stop-color="#F1F0EB"/>
+    </linearGradient>
+    <linearGradient id="wing-sky" x1="264" y1="146" x2="390" y2="356" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#83C4E3"/>
+      <stop offset="100%" stop-color="#69AED1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Restrained geometric squircle with delicate paper edge -->
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="url(#plate-washi)"/>
+  <rect x="25" y="25" width="462" height="462" rx="91" stroke="#E2E0DA" stroke-width="2"/>
+
+  <!-- Left grounded wing-fold: muted dusty lavender (#7777AA) -->
+  <path d="M 122 194
+           C 122 182, 136 175, 146 182
+           L 242 252
+           C 246 255, 248 260, 248 265
+           V 342
+           C 248 354, 234 361, 224 354
+           L 128 284
+           C 124 281, 122 276, 122 271
+           V 194 Z"
+        fill="#7777AA"/>
+
+  <!-- Right ascending wing-fold: soft sky blue (#77BBDD) -->
+  <path d="M 264 265
+           C 264 260, 266 255, 270 251
+           L 366 152
+           C 376 142, 390 149, 390 162
+           V 238
+           C 390 243, 388 248, 384 252
+           L 288 351
+           C 278 361, 264 354, 264 341
+           V 265 Z"
+        fill="url(#wing-sky)"/>
+</svg>
