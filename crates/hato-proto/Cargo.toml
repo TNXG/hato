@@ -2,8 +2,9 @@
 name = "hato-proto"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Mail backend trait, local maildir backend, and real async IMAP/SMTP TLS + OAuth2 protocol clients for hato"
-license = "MIT"
 
 [dependencies]
 hato-domain = { path = "../hato-domain" }

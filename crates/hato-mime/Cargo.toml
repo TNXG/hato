@@ -1,9 +1,10 @@
 [package]
 name = "hato-mime"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Standalone MIME parser, HTML reader sanitizer, and RFC 5322 builder for hato"
-license = "MIT"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

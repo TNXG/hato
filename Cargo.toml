@@ -5,6 +5,8 @@ resolver = "3"
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/TNXG/hato"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
