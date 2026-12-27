@@ -1,6 +1,7 @@
 //! Render untrusted mail offscreen with Blitz; Rune owns the reading pane and scrolling.
 
 mod selection;
+mod semantics;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,7 +19,8 @@ use blitz_traits::{
 use cursor_icon::CursorIcon;
 use hato_domain::MessageDetail;
 use rune::{
-    Color, Cursor, El, Key, Pixels, PopupItem, PopupMenu, TextStyle, Tx, col, el, memo, text,
+    Color, Cursor, Drag, El, IntersectionSpec, Key, Pixels, PopupItem, PopupMenu, TextStyle, Tx,
+    col, el, memo, text,
 };
 use selection::SelectionLayer;
 use url::Url;
@@ -52,13 +54,31 @@ pub(super) fn body(
     gap: f32,
     scale: f32,
 ) -> El {
-    let plain = || plain_body(detail.reader_text(), style, color, gap);
+    let plain = |value: &str| plain_body(value, style, color, gap);
+    let fallback = || {
+        let value = detail.reader_text();
+        if show_quotes {
+            plain(value)
+        } else if value.lines().any(is_quoted_line) {
+            plain(&without_quoted_lines(value))
+        } else if detail
+            .body_html
+            .as_deref()
+            .is_some_and(|html| !html.trim().is_empty())
+        {
+            // MIME may have flattened HTML quotes into unmarked text. If the HTML
+            // couldn't be inspected, don't expose an ambiguous alternative while collapsed.
+            col()
+        } else {
+            plain(value)
+        }
+    };
     let Some(html) = detail
         .body_html
         .as_deref()
         .filter(|html| !html.trim().is_empty() && html.len() <= MAX_HTML_BYTES)
     else {
-        return plain();
+        return fallback();
     };
 
     let width =
@@ -86,9 +106,41 @@ pub(super) fn body(
             html,
             Viewport::new(width, viewport_height.max(1), scale, ColorScheme::Light),
             show_quotes,
+            |doc| {
+                if !show_quotes
+                    && let Some(body) = doc
+                        .query_selector("body")
+                        .ok()
+                        .flatten()
+                        .and_then(|id| doc.get_node(id))
+                {
+                    let value = semantics::text(doc, body);
+                    if !value.is_empty()
+                        || doc.query_selector("blockquote").ok().flatten().is_some()
+                    {
+                        return plain(&without_quoted_lines(&value));
+                    }
+                }
+                fallback()
+            },
         )
-        .unwrap_or_else(plain)
+        .unwrap_or_else(fallback)
     }))
+}
+
+fn is_quoted_line(line: &str) -> bool {
+    line.trim_start().starts_with('>')
+}
+
+fn without_quoted_lines(value: &str) -> String {
+    let mut out = String::new();
+    for line in value
+        .split_inclusive('\n')
+        .filter(|line| !is_quoted_line(line))
+    {
+        out.push_str(line);
+    }
+    out
 }
 
 fn plain_body(value: &str, style: TextStyle, color: Color, gap: f32) -> El {
@@ -124,43 +176,41 @@ fn document(html: &str, viewport: Viewport, show_quotes: bool) -> BaseDocument {
     doc
 }
 
-fn paint_html(html: &str, viewport: Viewport, show_quotes: bool) -> Option<El> {
+fn paint_html(
+    html: &str,
+    viewport: Viewport,
+    show_quotes: bool,
+    fallback: impl Fn(&BaseDocument) -> El,
+) -> Option<El> {
     let scale = viewport.scale();
     let (width, _) = viewport.window_size;
-    if width > MAX_RASTER_WIDTH {
-        return None;
-    }
     let mut doc = document(html, viewport, show_quotes);
+    if width > MAX_RASTER_WIDTH {
+        return Some(fallback(&doc));
+    }
     let root = doc.try_root_element()?;
     let content_width = root.scroll_width().ceil().max(width as f32 / scale);
     let css_to_px = width as f32 / content_width;
     let height = (root.scroll_height() * css_to_px).ceil() as u32;
-    if height > MAX_RASTER_HEIGHT || width * height > MAX_RASTER_PIXELS {
-        return None;
-    }
-    if height == 0 {
-        return hidden_quote_body(&doc, show_quotes);
+    if height == 0 || height > MAX_RASTER_HEIGHT || width * height > MAX_RASTER_PIXELS {
+        return Some(fallback(&doc));
     }
 
     let mut renderer = VelloCpuImageRenderer::new(width, height.min(STRIP_HEIGHT));
     let mut strips = Vec::new();
     let mut any_ink = false;
-    let mut surface = col().w_full().min_w(0.0);
     for top in (0..height).step_by(STRIP_HEIGHT as usize) {
         let rows = (height - top).min(STRIP_HEIGHT);
         let (rgba, ink) = paint_strip(&mut renderer, &mut doc, width, top, rows, css_to_px);
         any_ink |= ink;
-        let pixels = Pixels::from_rgba(width, rows, rgba);
-        surface = surface.child(
-            el().key(format!("mail-html-paint-{}", top / STRIP_HEIGHT))
-                .w_full()
-                .h(rows as f32 / scale)
-                .pixels(&pixels),
-        );
-        strips.push(pixels);
+        strips.push(Strip {
+            pixels: Pixels::from_rgba(width, rows, rgba),
+            visible: false,
+            stale: false,
+        });
     }
     if !any_ink {
-        return hidden_quote_body(&doc, show_quotes);
+        return Some(fallback(&doc));
     }
 
     let hover_styles = doc.stylesheet_owner_nodes().any(|sheet| {
@@ -170,17 +220,42 @@ fn paint_html(html: &str, viewport: Viewport, show_quotes: bool) -> Option<El> {
         })
     });
     let selection = SelectionLayer::default();
-    surface = surface.child(selection.overlay());
+    let zoom = css_to_px / scale;
+    let overlay = selection.overlay();
     let page = Rc::new(RefCell::new(Page {
         doc,
         renderer,
         strips,
         width,
         css_to_px,
-        zoom: css_to_px / scale,
+        zoom,
         selection,
         hover_styles,
     }));
+    let mut surface = semantics::decorate(
+        col().w_full().min_w(0.0),
+        &page,
+        width as f32 / scale,
+        height as f32 / scale,
+    );
+    for (index, strip) in page.borrow().strips.iter().enumerate() {
+        let mut image = el()
+            .key(format!("mail-html-paint-{index}"))
+            .w_full()
+            .h(strip.pixels.size().1 as f32 / scale)
+            .pixels(&strip.pixels)
+            .a11y_hidden();
+        if hover_styles {
+            let page = Rc::clone(&page);
+            image = image.on_intersection_any(IntersectionSpec::new(), move |entry, tx| {
+                page.borrow_mut()
+                    .set_strip_visible(index, entry.is_intersecting);
+                tx.live_only();
+            });
+        }
+        surface = surface.child(image);
+    }
+    surface = surface.child(overlay);
     let link_page = Rc::clone(&page);
     let drag_page = Rc::clone(&page);
     let menu_page = Rc::clone(&page);
@@ -189,12 +264,8 @@ fn paint_html(html: &str, viewport: Viewport, show_quotes: bool) -> Option<El> {
     Some(
         surface
             .on_background_press(move |_: &mut AppState, tx: &mut Tx| {
-                let page = link_page.borrow();
-                if !page.doc.has_text_selection()
-                    && let Some(point) = tx.press_point()
-                    && let Some(url) = link_at(&page.doc, point.x / page.zoom, point.y / page.zoom)
-                {
-                    let _ = tx.open_url_redacted(url.as_str());
+                if let Some(point) = tx.press_point() {
+                    link_page.borrow().press_link(point.x, point.y, tx);
                 }
             })
             .focusable(true)
@@ -213,15 +284,7 @@ fn paint_html(html: &str, viewport: Viewport, show_quotes: bool) -> Option<El> {
                 }
             })
             .touch_drag_axis(true)
-            .on_drag_any(move |drag, tx| {
-                let Page {
-                    doc,
-                    selection,
-                    zoom,
-                    ..
-                } = &mut *drag_page.borrow_mut();
-                selection.drag(doc, *zoom, drag, tx);
-            })
+            .on_drag_any(move |drag, tx| drag_page.borrow_mut().drag(drag, tx))
             .on_key_any(move |key, tx| {
                 let selection = page.borrow();
                 if matches!(key.key, Key::Command('c' | 'C'))
@@ -279,10 +342,16 @@ fn paint_strip(
     (rgba, ink)
 }
 
+struct Strip {
+    pixels: Pixels,
+    visible: bool,
+    stale: bool,
+}
+
 struct Page {
     doc: BaseDocument,
     renderer: VelloCpuImageRenderer,
-    strips: Vec<Pixels>,
+    strips: Vec<Strip>,
     width: u32,
     css_to_px: f32,
     zoom: f32,
@@ -291,6 +360,18 @@ struct Page {
 }
 
 impl Page {
+    fn drag(&mut self, drag: &Drag, tx: &mut Tx) {
+        self.selection.drag(&mut self.doc, self.zoom, drag, tx);
+    }
+
+    fn press_link(&self, x: f32, y: f32, tx: &mut Tx) {
+        if !self.doc.has_text_selection()
+            && let Some(url) = link_at(&self.doc, x / self.zoom, y / self.zoom)
+        {
+            let _ = tx.open_url_redacted(url.as_str());
+        }
+    }
+
     fn hover(&mut self, x: f32, y: f32) -> Cursor {
         if self.doc.set_hover_to(x / self.zoom, y / self.zoom) && self.hover_styles {
             self.restyle_hover();
@@ -312,51 +393,116 @@ impl Page {
     fn restyle_hover(&mut self) {
         self.doc.resolve_at_frame_time();
 
-        // Keep the retained page texture selection-free. Blitz's endpoints are valid after
-        // restyle, and hover only changes the page after the drag is released.
+        // An ancestor/sibling selector can restyle any strip. Defer offscreen work
+        // until the scroll pane actually draws that strip.
+        for strip in &mut self.strips {
+            strip.stale = true;
+        }
+        self.repaint_visible();
+        self.selection.update(&self.doc, self.zoom);
+    }
+
+    fn set_strip_visible(&mut self, index: usize, visible: bool) {
+        let strip = &mut self.strips[index];
+        strip.visible = visible;
+        if visible && strip.stale {
+            self.repaint_visible();
+        }
+    }
+
+    fn repaint_visible(&mut self) {
+        if !self.strips.iter().any(|strip| strip.visible && strip.stale) {
+            return;
+        }
+        // The separately drawn selection must not become baked into a refreshed strip.
         let ranges = self.doc.get_text_selection_ranges();
         let endpoints = ranges.first().zip(ranges.last());
         if endpoints.is_some() {
             self.doc.clear_text_selection();
         }
-        // An ancestor/sibling selector can restyle any part of the document, not just the hit box.
-        for index in 0..self.strips.len() {
-            self.repaint_strip(index);
+        for (index, strip) in self.strips.iter_mut().enumerate() {
+            if strip.visible && strip.stale {
+                let top = index as u32 * STRIP_HEIGHT;
+                let rows = strip.pixels.size().1;
+                let (rgba, _) = paint_strip(
+                    &mut self.renderer,
+                    &mut self.doc,
+                    self.width,
+                    top,
+                    rows,
+                    self.css_to_px,
+                );
+                strip.pixels.set(self.width, rows, rgba);
+                strip.stale = false;
+            }
         }
         if let Some((&(start_node, start, _), &(end_node, _, end))) = endpoints {
             self.doc
                 .set_text_selection(start_node, start, end_node, end);
         }
-        self.selection.update(&self.doc, self.zoom);
-    }
-
-    fn repaint_strip(&mut self, index: usize) {
-        let pixels = &self.strips[index];
-        let rows = pixels.size().1;
-        let top = index as u32 * STRIP_HEIGHT;
-        let (rgba, _) = paint_strip(
-            &mut self.renderer,
-            &mut self.doc,
-            self.width,
-            top,
-            rows,
-            self.css_to_px,
-        );
-        pixels.set(self.width, rows, rgba);
     }
 }
 
-fn hidden_quote_body(doc: &BaseDocument, show_quotes: bool) -> Option<El> {
-    // Falling back to the MIME text here would reveal the quote we just hid.
-    (!show_quotes && doc.query_selector("blockquote").ok().flatten().is_some()).then(col)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hovering_does_not_repaint_an_offscreen_strip() {
+        let width = 80;
+        let html = concat!(
+            "<style>body { background: red } body:hover { background: blue }</style>",
+            "<div style='height:1500px'>Hover here</div>",
+        );
+        let mut doc = document(
+            html,
+            Viewport::new(width, 200, 1.0, ColorScheme::Light),
+            true,
+        );
+        let mut renderer = VelloCpuImageRenderer::new(width, STRIP_HEIGHT);
+        let strips = [0, STRIP_HEIGHT]
+            .into_iter()
+            .map(|top| {
+                let (rgba, _) = paint_strip(&mut renderer, &mut doc, width, top, STRIP_HEIGHT, 1.0);
+                Strip {
+                    pixels: Pixels::from_rgba(width, STRIP_HEIGHT, rgba),
+                    visible: top == 0,
+                    stale: false,
+                }
+            })
+            .collect();
+        let mut page = Page {
+            doc,
+            renderer,
+            strips,
+            width,
+            css_to_px: 1.0,
+            zoom: 1.0,
+            selection: SelectionLayer::default(),
+            hover_styles: true,
+        };
+        let original_first = page.strips[0].pixels.rgba();
+        let original_second = page.strips[1].pixels.rgba();
+        page.hover(4.0, 8.0);
+        assert_ne!(page.strips[0].pixels.rgba(), original_first);
+        assert_eq!(page.strips[1].pixels.rgba(), original_second);
+        page.set_strip_visible(1, true);
+        assert_ne!(page.strips[1].pixels.rgba(), original_second);
+        page.leave();
+        assert_eq!(page.strips[1].pixels.rgba(), original_second);
+    }
+}
+
+fn allowed_url(href: Option<&str>) -> Option<Url> {
+    let url = Url::parse(href?).ok()?;
+    matches!(url.scheme(), "https" | "http" | "mailto").then_some(url)
 }
 
 fn link_at(doc: &BaseDocument, x: f32, y: f32) -> Option<Url> {
     let mut node = doc.get_node(doc.hit(x, y)?.node_id)?;
     loop {
         if node.data.is_element_with_tag_name(&local_name!("a")) {
-            let url = Url::parse(node.attr(local_name!("href"))?).ok()?;
-            return matches!(url.scheme(), "https" | "http" | "mailto").then_some(url);
+            return allowed_url(node.attr(local_name!("href")));
         }
         node = doc.get_node(node.parent?)?;
     }

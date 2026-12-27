@@ -202,6 +202,36 @@ fn dragging_selects_and_copies_only_the_html_text_range() {
 }
 
 #[test]
+fn dragging_link_text_selects_without_opening_the_link() {
+    let mut detail = detail_for("m-7");
+    detail.body_html = Some(
+        concat!(
+            "<a style='display:block;font:20px monospace' href='https://example.org/link'>",
+            "Selectable link text</a>",
+        )
+        .to_owned(),
+    );
+    for_each_reader(&detail, |rt, _| {
+        let ([x, y, _, _], _) = rt.presented("mail-html-paint-0").expect("painted body");
+        rt.pointer_down(x + 1.0, y + 10.0);
+        rt.pointer_move(x + 245.0, y + 10.0);
+        rt.frame(0.016);
+        rt.pointer_up(x + 245.0, y + 10.0);
+        rt.frame(0.016);
+        assert!(rt.take_url_requests().is_empty());
+        rt.key(KeyEvent {
+            key: Key::Command('c'),
+            mods: Mods::CMD,
+        });
+        rt.frame(0.016);
+        assert_eq!(
+            rt.take_copy_request().as_deref(),
+            Some("Selectable link text")
+        );
+    });
+}
+
+#[test]
 fn pointer_uses_the_hovered_dom_element_and_clears_hover_on_leave() {
     let mut detail = detail_for("m-1");
     detail.body_html = Some(
@@ -231,6 +261,109 @@ fn pointer_uses_the_hovered_dom_element_and_clears_hover_on_leave() {
         rt.pointer_leave();
         rt.frame(0.016);
         assert_eq!(rt.cursor(), Cursor::Default);
+    });
+}
+
+#[test]
+fn plain_fallback_hides_quoted_lines_until_expanded() {
+    let mut detail = detail_for("m-4");
+    detail.body_html = Some(" ".repeat(1024 * 1024 + 1) + "<p>Too large</p>");
+    detail.body_text = "Current reply\n\n> Old message\n> Another quoted line".to_owned();
+    detail.quoted_history_count = 2;
+    detail.quoted_preview = Some("Old message Another quoted line".to_owned());
+    for_each_reader(&detail, |rt, narrow| {
+        assert!(has_text(rt, "Current reply"));
+        assert!(!has_text(rt, "> Old message\n> Another quoted line"));
+        let key = if narrow {
+            "mobile-history-strip"
+        } else {
+            "reader-quotes-toggle"
+        };
+        let (x, y) = rt.find(key).expect("quote toggle");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert!(has_text(rt, "> Old message\n> Another quoted line"));
+    });
+}
+
+#[test]
+fn raster_limit_fallback_does_not_show_unmarked_html_quotes() {
+    let mut detail = detail_for("m-5");
+    detail.body_html = Some(
+        concat!(
+            "<div style='height:40000px'>Current reply</div>",
+            "<blockquote>Unmarked quote</blockquote>",
+        )
+        .to_owned(),
+    );
+    detail.body_text = "Current reply Unmarked quote".to_owned();
+    detail.quoted_history_count = 1;
+    detail.quoted_preview = Some("Unmarked quote".to_owned());
+    for_each_reader(&detail, |rt, _| {
+        assert!(rt.presented("mail-html-paint-0").is_none());
+        assert!(has_text(rt, "Current reply"));
+        assert!(!has_text(rt, "Current reply Unmarked quote"));
+    });
+}
+
+#[test]
+fn html_body_and_allowed_links_are_accessible_to_keyboard_and_assistive_tech() {
+    use rune::a11y::{Action, Role};
+
+    let mut detail = detail_for("m-6");
+    detail.body_html = Some(
+        concat!(
+            "<p>Accessible message</p><p hidden>Hidden sentence</p>",
+            "<a href='https://example.org/first'>First link</a><br>",
+            "<a href='file:///local'>Local file</a><br>",
+            "<a href='mailto:test@example.org'>Email sender</a>",
+        )
+        .to_owned(),
+    );
+    for_each_reader(&detail, |rt, _| {
+        let tree = rt.accessibility_tree();
+        let names: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter_map(|(_, node)| node.label())
+            .collect();
+        assert!(names.iter().any(|name| name.contains("Accessible message")));
+        assert!(!names.iter().any(|name| name.contains("Hidden sentence")));
+        let links: Vec<_> = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::Link)
+            .filter_map(|(_, node)| node.label())
+            .collect();
+        assert_eq!(links, ["First link", "Email sender"]);
+
+        rt.set_full_keyboard_access(true);
+        rt.update(|_, tx| tx.focus("mail-html-document", true));
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Tab,
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.take_url_requests(), ["https://example.org/first"]);
+        rt.key(KeyEvent {
+            key: Key::Tab,
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        let key = rt
+            .presented_focus_key()
+            .expect("second HTML link has keyboard focus")
+            .to_owned();
+        assert!(rt.accessibility_action(&key, Action::Click, None));
+        rt.frame(0.016);
+        assert_eq!(rt.take_url_requests(), ["mailto:test@example.org"]);
     });
 }
 
