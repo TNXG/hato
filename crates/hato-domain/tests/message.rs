@@ -73,6 +73,21 @@ fn draft() -> Draft {
 }
 
 #[test]
+fn remote_ids_preserve_exact_mailboxes_and_share_gmail_label_identity() {
+    let imap = MessageId::from("imap:5:acc:1:7:归:档:88:19");
+    assert_eq!(RemoteMessageRef::from_id(&imap), Some(RemoteMessageRef::Imap {
+        account: "acc:1", mailbox: "归:档", uid_validity: 88, uid: 19,
+    }));
+    let inbox = MessageId::from("gmail:a1");
+    let label = MessageId::from("gmail-folder:7:甲:乙:a1");
+    assert_eq!(RemoteMessageRef::from_id(&inbox), Some(RemoteMessageRef::Gmail("a1")));
+    assert_eq!(RemoteMessageRef::from_id(&label), RemoteMessageRef::from_id(&inbox));
+    for invalid in ["imap:5:acc:1:6:归:档:88:19", "imap:5:acc:1:7:归:档:0:19", "gmail:", "local:a1"] {
+        assert_eq!(RemoteMessageRef::from_id(&MessageId::from(invalid)), None);
+    }
+}
+
+#[test]
 fn pgp_status_helpers() {
     assert_eq!(PgpStatus::default(), PgpStatus::None);
     assert!(!PgpStatus::None.is_encrypted());

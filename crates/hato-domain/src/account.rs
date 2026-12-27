@@ -79,6 +79,7 @@ pub enum FolderKind {
     Sent,
     Archive,
     Trash,
+    Junk,
     #[default]
     Custom,
 }
@@ -88,7 +89,7 @@ impl FolderKind {
         match self {
             Self::Inbox => "inbox", Self::Starred => "starred", Self::Drafts => "drafts",
             Self::Sent => "sent", Self::Archive => "archive", Self::Trash => "trash",
-            Self::Custom => "custom",
+            Self::Junk => "junk", Self::Custom => "custom",
         }
     }
 

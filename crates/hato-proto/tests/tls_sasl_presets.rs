@@ -51,7 +51,7 @@ fn presets_expose_real_provider_endpoints() {
     assert_eq!(outlook.smtp_port, 587);
     assert_eq!(outlook.smtp_tls, TlsMode::StartTls);
     let outlook_scopes = outlook.oauth2.unwrap().scopes;
-    assert!(outlook_scopes.contains(&"https://graph.microsoft.com/Mail.Read"));
+    assert!(outlook_scopes.contains(&"https://graph.microsoft.com/Mail.ReadWrite"));
     assert!(outlook_scopes.contains(&"https://graph.microsoft.com/Mail.Send"));
 
     let fastmail = ProviderPreset::for_id(ProviderPresetId::Fastmail);

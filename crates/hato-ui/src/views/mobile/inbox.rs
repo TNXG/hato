@@ -12,6 +12,7 @@ use crate::model::AppState;
 use crate::theme::ThemePalette;
 use crate::theme::icons;
 use crate::views::desktop::density::{Metrics, metrics};
+use crate::views::selected_list_title;
 
 /// Full mobile inbox surface for widths below the 720 pt breakpoint.
 pub fn mobile_inbox_view(state: &AppState, p: &ThemePalette) -> El {
@@ -66,7 +67,7 @@ fn top_bar(state: &AppState, m: &Metrics, p: &ThemePalette) -> El {
         .child(
             row().grow(1.0).min_w(0.0).items_center().justify_between().gap(8.0)
                 .child(
-                    text("统一收件箱")
+                    text(selected_list_title(state).to_owned())
                         .font(type_::TITLE)
                         .color(p.text_primary)
                         .truncate(),

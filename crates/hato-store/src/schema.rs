@@ -131,7 +131,22 @@ CREATE TABLE sync_cursors (
 );
 "#;
 
-const MIGRATIONS: &[&str] = &[MIGRATION_V1, MIGRATION_V2];
+const MIGRATION_V3: &str = r#"
+ALTER TABLE messages ADD COLUMN local_read INTEGER;
+
+CREATE INDEX idx_messages_account_folder_order
+    ON messages(account_id, folder_id, sent_at_epoch DESC, id);
+"#;
+
+const MIGRATION_V4: &str = r#"
+CREATE TABLE pending_read_changes (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id TEXT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+    is_read INTEGER NOT NULL
+);
+"#;
+
+const MIGRATIONS: &[&str] = &[MIGRATION_V1, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4];
 
 /// Apply connection-local pragmas: WAL journaling, foreign keys, busy timeout.
 pub(crate) fn configure(conn: &Connection) -> Result<(), StoreError> {

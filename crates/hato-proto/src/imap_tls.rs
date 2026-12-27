@@ -75,6 +75,17 @@ impl ImapTlsClient {
             .await
     }
 
+    /// Set read state only if the mailbox's UIDVALIDITY still matches the message.
+    pub async fn set_read(
+        &mut self,
+        mailbox: &str,
+        uid_validity: u64,
+        uid: u64,
+        is_read: bool,
+    ) -> Result<(), ProtoError> {
+        self.inner.set_read(mailbox, uid_validity, uid, is_read).await
+    }
+
     /// Add or remove flags on a message UID.
     pub async fn store_flags(
         &mut self,

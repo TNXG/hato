@@ -260,6 +260,76 @@ async fn remote_ids_are_scoped_by_account_exact_mailbox_and_uid_validity() {
 }
 
 #[tokio::test]
+async fn imap_set_read_checks_uid_validity_and_changes_only_seen_in_both_directions() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(stream);
+        send(&mut reader, b"* PREAUTH ready\r\n").await;
+        for (select_tag, store_tag, operation) in [
+            ("A0001", "A0002", "+FLAGS.SILENT"),
+            ("A0003", "A0004", "-FLAGS.SILENT"),
+        ] {
+            assert_eq!(
+                read_line(&mut reader).await,
+                format!("{select_tag} SELECT \"项目\"\r\n")
+            );
+            send(&mut reader, format!(
+                "* 1 EXISTS\r\n* OK [UIDVALIDITY 42] valid\r\n{select_tag} OK selected\r\n"
+            ).as_bytes()).await;
+            assert_eq!(
+                read_line(&mut reader).await,
+                format!("{store_tag} UID STORE 100 {operation} (\\Seen)\r\n")
+            );
+            send(&mut reader, format!("{store_tag} OK stored\r\n").as_bytes()).await;
+        }
+        assert_eq!(read_line(&mut reader).await, "A0005 LOGOUT\r\n");
+        send(&mut reader, b"A0005 OK logout\r\n").await;
+    });
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let mut client = ImapClient::connect_stream(
+        stream, "unused", &AccountCredentials::Password("unused".into())
+    ).await.unwrap();
+    client.set_read("项目", 42, 100, true).await.unwrap();
+    client.set_read("项目", 42, 100, false).await.unwrap();
+    client.logout().await.unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn imap_set_read_never_stores_when_uid_validity_changed_or_is_missing() {
+    for validity in [Some(43), None] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(stream);
+            send(&mut reader, b"* PREAUTH ready\r\n").await;
+            assert_eq!(read_line(&mut reader).await, "A0001 SELECT \"INBOX\"\r\n");
+            if let Some(validity) = validity {
+                send(&mut reader, format!(
+                    "* OK [UIDVALIDITY {validity}] valid\r\n"
+                ).as_bytes()).await;
+            }
+            send(&mut reader, b"A0001 OK selected\r\n").await;
+            // Logout must be the next command: even a reused UID must not be mutated.
+            assert_eq!(read_line(&mut reader).await, "A0002 LOGOUT\r\n");
+            send(&mut reader, b"A0002 OK logout\r\n").await;
+        });
+        let stream = TcpStream::connect(addr).await.unwrap();
+        let mut client = ImapClient::connect_stream(
+            stream, "unused", &AccountCredentials::Password("unused".into())
+        ).await.unwrap();
+        let error = client.set_read("INBOX", 42, 100, true).await.unwrap_err();
+        assert!(matches!(error, ProtoError::InvalidResponse(_)), "{error:?}");
+        assert!(error.to_string().contains("UIDVALIDITY"), "{error}");
+        client.logout().await.unwrap();
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn imap_xoauth2_sends_sasl_payload_after_continuation() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

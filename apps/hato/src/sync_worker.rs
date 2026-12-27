@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
-//! Background tokio runtime for login, dual-transport folder sync, and mail submission.
+//! Background tokio runtime for login, folder and read-state sync, and mail submission.
 
+#[path = "sync_worker/read_state.rs"]
+mod read_state;
+
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use hato_domain::{
@@ -12,9 +16,10 @@ use hato_proto::{
     SyncCursor,
 };
 use hato_secret::{AccountCredentials, SecretError, SecretStore};
+use hato_store::PendingReadChange;
 use hato_ui::OnboardingSubmission;
 use tokio::runtime::Runtime;
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
 use tokio::task::AbortHandle;
 
 use crate::sync_auth::{resolve_credentials, run_oauth2_login, run_password_login};
@@ -40,6 +45,11 @@ pub enum SyncEvent {
     SyncFailed {
         account_id: AccountId,
         message: String,
+    },
+    /// A read-state batch ended; unconfirmed changes stay in the outbox.
+    ReadPushFinished {
+        confirmed: Vec<(i64, bool)>,
+        error: Option<String>,
     },
     /// Submission succeeded and the sent copy can be stored.
     SendSucceeded { draft: Draft, raw_len: usize },
@@ -140,6 +150,7 @@ pub struct SyncWorker {
     sender: mpsc::Sender<SyncEvent>,
     receiver: mpsc::Receiver<SyncEvent>,
     oauth_abort: Option<AbortHandle>,
+    mailbox_ops: HashMap<AccountId, Arc<Mutex<()>>>,
 }
 
 impl SyncWorker {
@@ -157,6 +168,7 @@ impl SyncWorker {
             sender,
             receiver,
             oauth_abort: None,
+            mailbox_ops: HashMap::new(),
         })
     }
 
@@ -211,7 +223,9 @@ impl SyncWorker {
     ) {
         let sender = self.sender.clone();
         let secret = Arc::clone(&self.secret);
+        let mailbox_ops = self.mailbox_gate(&account.id);
         self.runtime.spawn(async move {
+            let _guard = mailbox_ops.lock().await;
             let account_id = account.id.clone();
             let event = match run_sync(
                 &account,
@@ -237,6 +251,22 @@ impl SyncWorker {
             };
             let _ = sender.send(event).await;
         });
+    }
+
+    /// Write one account's pending read changes before a newer mailbox result can apply.
+    pub fn push_read_changes(&mut self, account: Account, changes: Vec<PendingReadChange>) {
+        let sender = self.sender.clone();
+        let secret = Arc::clone(&self.secret);
+        let mailbox_ops = self.mailbox_gate(&account.id);
+        self.runtime.spawn(async move {
+            let _guard = mailbox_ops.lock().await;
+            let (confirmed, error) = read_state::push(&account, &secret, &changes).await;
+            let _ = sender.send(SyncEvent::ReadPushFinished { confirmed, error }).await;
+        });
+    }
+
+    fn mailbox_gate(&mut self, account: &AccountId) -> Arc<Mutex<()>> {
+        Arc::clone(self.mailbox_ops.entry(account.clone()).or_default())
     }
 
     /// Submit `raw_rfc5322` through the preferred remote transport off the UI thread.
@@ -321,7 +351,7 @@ async fn run_sync(
     for transport in order {
         let result = match transport {
             SyncTransport::Http => {
-                run_http_sync(account, secret, &folder, &folders, &cursors).await
+                run_http_sync(account, secret, &folder, &folders).await
             }
             SyncTransport::Imap => {
                 run_imap_sync(account, secret, folder.clone(), folders.clone(), &cursors).await
@@ -382,11 +412,7 @@ async fn run_http_sync(
     secret: &Arc<dyn SecretStore>,
     folder: &Folder,
     folders: &[Folder],
-    cursors: &[(String, SyncCursor)],
 ) -> Result<SyncOutcome, String> {
-    if folder.kind != FolderKind::Inbox && !folder.name.eq_ignore_ascii_case("INBOX") {
-        return Err("HTTP 邮件接口仅同步收件箱".to_owned());
-    }
     let server = account
         .server
         .as_ref()
@@ -397,16 +423,28 @@ async fn run_http_sync(
     let AccountCredentials::OAuth2 { access_token, .. } = creds else {
         return Err("HTTP 邮件接口需要 OAuth2 凭据".to_owned());
     };
-    let wire_name = "INBOX";
-    let cursor = mailbox_cursor(cursors, wire_name);
     let batch = HttpMailClient::new(provider, access_token)
-        .sync_inbox(&account.id, &folder.id, &cursor, 50)
+        .sync_folder(&account.id, &folder.id, folder.kind, 50)
         .await
         .map_err(|error| format!("{} 同步失败：{error}", provider.label()))?;
+    let discovered = if folders.iter().any(|candidate| {
+        candidate.account_id.as_ref() == Some(&account.id) && candidate.kind == FolderKind::Junk
+    }) {
+        Vec::new()
+    } else {
+        vec![Folder {
+            id: FolderId::new(format!("{}-junk", account.id)),
+            account_id: Some(account.id.clone()),
+            name: "垃圾邮件".to_owned(),
+            kind: FolderKind::Junk,
+            unread_count: 0,
+        }]
+    };
     Ok(SyncOutcome {
-        folder_name: wire_name.to_owned(),
+        // Keep the HTTP snapshot marker separate from the IMAP mailbox's UID cursor.
+        folder_name: format!("http:{}:{}", provider.as_str(), folder.kind),
         folder_id: folder.id.clone(),
-        folders: folders.to_vec(),
+        folders: discovered,
         batch,
     })
 }
@@ -436,13 +474,16 @@ pub fn remote_folder_catalog(
         (FolderKind::Drafts, "\\Drafts", "Drafts"),
         (FolderKind::Sent, "\\Sent", "Sent"),
         (FolderKind::Archive, "\\Archive", "Archive"),
+        (FolderKind::Junk, "\\Junk", "Junk"),
     ];
     let choices: Vec<_> = roles.iter().filter_map(|(kind, flag, fallback)| {
         let candidate = mailboxes.iter().position(|mailbox| mailbox.is_selectable()
             && (mailbox.has_flag(flag)
                 || (*kind == FolderKind::Inbox && mailbox.name.eq_ignore_ascii_case("INBOX"))))
             .or_else(|| mailboxes.iter().position(|mailbox| mailbox.is_selectable()
-                && mailbox.name.eq_ignore_ascii_case(fallback)
+                && (mailbox.name.eq_ignore_ascii_case(fallback)
+                    || (*kind == FolderKind::Junk && ["Spam", "Junk Email"]
+                        .iter().any(|name| mailbox.name.eq_ignore_ascii_case(name))))
                 && !["\\Trash", "\\Drafts", "\\Sent", "\\Archive", "\\Junk", "\\Flagged", "\\All"]
                     .iter().any(|flag| mailbox.has_flag(flag))));
         candidate.map(|index| (index, *kind))
@@ -452,12 +493,17 @@ pub fn remote_folder_catalog(
             let kind = choices.iter().find(|(choice, _)| *choice == index)
                 .map_or(FolderKind::Custom, |(_, kind)| *kind);
             let known = existing.iter().find(|folder| {
-                folder.account_id.as_ref() == Some(account_id)
-                    && if kind == FolderKind::Custom {
-                        folder.kind == FolderKind::Custom && folder.name == mailbox.name
-                    } else {
-                        folder.kind == kind
-                    }
+                folder.account_id.as_ref() == Some(account_id) && folder.kind == kind
+                    && (kind != FolderKind::Custom || folder.name == mailbox.name)
+            }).or_else(|| {
+                // Older clients discovered \Junk as a custom folder. Keep its local mail and id.
+                if kind != FolderKind::Junk {
+                    return None;
+                }
+                existing.iter().find(|folder| {
+                    folder.account_id.as_ref() == Some(account_id)
+                        && folder.kind == FolderKind::Custom && folder.name == mailbox.name
+                })
             });
             let id = known.map(|folder| folder.id.clone()).unwrap_or_else(|| {
                 if kind == FolderKind::Custom {

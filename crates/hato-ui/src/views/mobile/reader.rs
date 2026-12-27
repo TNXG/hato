@@ -5,7 +5,7 @@ use hato_domain::{Draft, MessageDetail, MessageId, PgpStatus};
 use rune::tok::type_;
 use rune::{Color, El, ScrollSpec, TextStyle, col, icon, row, text};
 
-use crate::components::{divider, mobile_bare_icon};
+use crate::components::{divider, mobile_bare_icon, read_toggle_button};
 use crate::model::{AppState, UiEffect};
 use crate::theme::ThemePalette;
 use crate::theme::icons;
@@ -41,6 +41,7 @@ fn top_bar(detail: &MessageDetail, p: &ThemePalette) -> El {
             .on_press(|s: &mut AppState| s.clear_selected_message()))
         .child(text(format!("{} 封", detail.summary.thread_count))
             .key("mobile-reader-thread-count").font(type_::LABEL).color(p.text_secondary).grow(1.0))
+        .child(read_toggle_button("mobile-reader-toggle-read", &detail.summary, true, p))
         .child(mobile_bare_icon("mobile-reader-archive", &icons::ARCHIVE, p).on_press(move |s: &mut AppState| {
             s.queue_effect(UiEffect::ArchiveMessage(archive_id.clone()));
             s.clear_selected_message();

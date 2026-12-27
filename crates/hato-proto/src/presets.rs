@@ -38,7 +38,7 @@ const MICROSOFT_SCOPES: &[&str] = &[
     "offline_access",
     "https://outlook.office.com/IMAP.AccessAsUser.All",
     "https://outlook.office.com/SMTP.Send",
-    "https://graph.microsoft.com/Mail.Read",
+    "https://graph.microsoft.com/Mail.ReadWrite",
     "https://graph.microsoft.com/Mail.Send",
 ];
 const FASTMAIL_SCOPES: &[&str] = &["https://www.fastmail.com/dev/mail"];

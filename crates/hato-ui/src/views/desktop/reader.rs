@@ -6,7 +6,7 @@ use rune::tok::type_;
 use rune::{El, Icon, ScrollSpec, TextStyle, col, el, icon, row, text};
 
 use super::density::{Metrics, metrics};
-use crate::components::{desktop_icon_button, divider, hover_tooltip};
+use crate::components::{desktop_icon_button, divider, hover_tooltip, read_toggle_button};
 use crate::model::{AppState, UiEffect};
 use crate::theme::ThemePalette;
 use crate::theme::icons;
@@ -58,9 +58,10 @@ fn toolbar(detail: &MessageDetail, m: &Metrics, p: &ThemePalette) -> El {
     let pad_x = if m.compact { 12.0 } else { 16.0 };
     col().key("reader-toolbar").w_full()
         .child(
-            row().w_full().px(pad_x).py(m.toolbar_py).items_center().gap(6.0)
+            row().w_full().px(pad_x).py(m.toolbar_py).items_center().gap(6.0).flex_wrap()
                 .child(reply).child(reply_all).child(fwd)
                 .child(el().grow(1.0))
+                .child(read_toggle_button("reader-toggle-read", &detail.summary, false, p))
                 .child(star).child(archive).child(trash),
         )
         .child(divider(p))

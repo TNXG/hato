@@ -21,7 +21,7 @@ pub use connection::{
 pub use filter::{
     ConditionField, ConditionOp, FilterAction, FilterCondition, FilterRule, MatchMode,
 };
-pub use message::{AttachmentMeta, Draft, MessageDetail, MessageSummary, PgpStatus};
+pub use message::{AttachmentMeta, Draft, MessageDetail, MessageSummary, PgpStatus, RemoteMessageRef};
 
 use std::fmt;
 

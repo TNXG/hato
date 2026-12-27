@@ -152,10 +152,10 @@ async fn verify_mail_access(
                 _ => return Err("HTTP 邮件接口需要 OAuth2 凭据".to_owned()),
             };
             HttpMailClient::new(provider, token)
-                .sync_inbox(
+                .sync_folder(
                     &AccountId::new("oauth-probe"),
                     &hato_domain::FolderId::new("oauth-probe-inbox"),
-                    &hato_proto::SyncCursor::initial(),
+                    hato_domain::FolderKind::Inbox,
                     1,
                 )
                 .await

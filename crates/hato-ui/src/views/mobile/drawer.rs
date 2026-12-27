@@ -3,13 +3,14 @@
 
 use hato_domain::{Account, Folder, FolderKind, Tag};
 use rune::tok::type_;
-use rune::{El, Icon, ScrollSpec, col, el, hex, icon, row, text};
+use rune::{El, ScrollSpec, col, el, hex, icon, row, text};
 
 use crate::components::divider;
 use crate::model::{AppState, SettingsSection};
 use crate::theme::ThemePalette;
 use crate::theme::icons;
 use crate::views::desktop::density::{Metrics, metrics};
+use crate::views::folder_presentation;
 
 /// Scrim + elevated left drawer; hidden when the drawer is closed.
 pub fn mobile_drawer_overlay(state: &AppState, p: &ThemePalette) -> El {
@@ -20,28 +21,29 @@ pub fn mobile_drawer_overlay(state: &AppState, p: &ThemePalette) -> El {
     let mut body = col().key("mobile-drawer-scroll").grow(1.0).min_h(0.0)
         .py(m.mobile_drawer_py).scroll(ScrollSpec::default());
 
-    let unified: Vec<&Folder> = state
-        .folders
-        .iter()
-        .filter(|f| f.kind != FolderKind::Custom && f.account_id.is_none())
-        .collect();
-    let local: Vec<&Folder> = state
-        .folders
-        .iter()
-        .filter(|f| f.kind == FolderKind::Custom || f.account_id.is_some())
-        .collect();
+    let mut unified = state.folders.iter()
+        .filter(|f| f.account_id.is_none() && f.kind != FolderKind::Custom)
+        .peekable();
+    let mut local = state.folders.iter()
+        .filter(|f| f.account_id.is_none() && f.kind == FolderKind::Custom)
+        .peekable();
 
-    body = body.child(section_label("统一文件夹", &m, p));
-    for folder in unified {
-        body = body.child(folder_row(folder, state, &m, p));
-    }
-    if !state.accounts.is_empty() {
-        body = body.child(section_label("账号", &m, p));
-        for account in &state.accounts {
-            body = body.child(account_row(account, state, &m, p));
+    if unified.peek().is_some() {
+        body = body.child(section_label("统一文件夹", &m, p));
+        for folder in unified {
+            body = body.child(folder_row(folder, state, &m, p));
         }
     }
-    if !local.is_empty() {
+    if !state.accounts.is_empty() {
+        body = body.child(section_label("邮箱账号", &m, p));
+        for account in &state.accounts {
+            body = body.child(account_row(account, state, &m, p));
+            for folder in state.folders.iter().filter(|f| f.account_id.as_ref() == Some(&account.id)) {
+                body = body.child(folder_row(folder, state, &m, p));
+            }
+        }
+    }
+    if local.peek().is_some() {
         body = body.child(section_label("本地文件夹", &m, p));
         for folder in local {
             body = body.child(folder_row(folder, state, &m, p));
@@ -121,21 +123,22 @@ fn row_chrome(item: El, m: &Metrics, p: &ThemePalette) -> El {
 }
 
 fn folder_row(folder: &Folder, state: &AppState, m: &Metrics, p: &ThemePalette) -> El {
+    let (label, glyph) = folder_presentation(folder);
     let selected = state.selected_tag.is_none()
         && state.selected_folder.as_ref() == Some(&folder.id);
     let mut item = row_chrome(
         row()
             .key(format!("mobile-folder-row-{}", folder.id))
             .role("button")
-            .label(folder.name.clone())
+            .label(label.to_owned())
             .w_full()
-            .child(icon(folder_glyph(folder.kind), 16.0).color(if selected {
+            .child(icon(glyph, 16.0).color(if selected {
                 p.accent
             } else {
                 p.text_secondary
             }))
             .child(
-                text(folder.name.clone())
+                text(label.to_owned())
                     .font(type_::BODY)
                     .color(if selected { p.text_primary } else { p.text_secondary })
                     .grow(1.0)
@@ -165,7 +168,7 @@ fn account_row(account: &Account, state: &AppState, m: &Metrics, p: &ThemePalett
     let target = state
         .folders
         .iter()
-        .find(|f| f.account_id.as_ref() == Some(&account.id))
+        .find(|f| f.account_id.as_ref() == Some(&account.id) && f.kind == FolderKind::Inbox)
         .map(|f| f.id.clone());
     row_chrome(
         row()
@@ -233,14 +236,3 @@ fn tag_row(tag: &Tag, state: &AppState, m: &Metrics, p: &ThemePalette) -> El {
     })
 }
 
-fn folder_glyph(kind: FolderKind) -> &'static Icon {
-    match kind {
-        FolderKind::Inbox => &icons::INBOX,
-        FolderKind::Starred => &icons::STAR,
-        FolderKind::Drafts => &icons::FILE_TEXT,
-        FolderKind::Sent => &icons::SEND,
-        FolderKind::Archive => &icons::ARCHIVE,
-        FolderKind::Trash => &icons::TRASH,
-        FolderKind::Custom => &icons::FOLDER,
-    }
-}

@@ -9,6 +9,7 @@ use crate::components::hover_tooltip;
 use crate::model::AppState;
 use crate::theme::ThemePalette;
 use crate::theme::icons;
+use crate::views::folder_presentation;
 
 /// Account headers plus their folders (collapsible per account), without protocol tags.
 pub(super) fn account_rows(
@@ -113,6 +114,7 @@ fn folder_row(
     m: &Metrics,
     p: &ThemePalette,
 ) -> El {
+    let (label, glyph) = folder_presentation(folder);
     let id = folder.id.clone();
     let action = move |s: &mut AppState| s.select_folder(id.clone());
     if collapsed {
@@ -120,7 +122,7 @@ fn folder_row(
         let button = el()
             .key(key.clone())
             .role("button")
-            .label(folder.name.clone())
+            .label(label.to_owned())
             .size(36.0, 36.0)
             .center()
             .radius(8.0)
@@ -128,16 +130,16 @@ fn folder_row(
             .hover(p.hover)
             .press(p.selected)
             .on_press(action)
-            .child(icon(&icons::FOLDER, 16.0).color(ink));
+            .child(icon(glyph, 16.0).color(ink));
         return row()
             .w_full()
             .justify_center()
-            .child(hover_tooltip(button, "sidebar-folder", folder.name.clone(), None));
+            .child(hover_tooltip(button, "sidebar-folder", label.to_owned(), None));
     }
     let mut item = row()
         .key(key)
         .role("button")
-        .label(folder.name.clone())
+        .label(label.to_owned())
         .w_full()
         .items_center()
         .gap(m.tree_gap)
@@ -148,9 +150,9 @@ fn folder_row(
         .hover(p.hover)
         .press(p.selected)
         .on_press(action)
-        .child(icon(&icons::FOLDER, m.nav_icon - 1.0).color(if active { p.accent } else { p.text_muted }))
+        .child(icon(glyph, m.nav_icon - 1.0).color(if active { p.accent } else { p.text_muted }))
         .child(
-            text(folder.name.clone())
+            text(label.to_owned())
                 .font(if active { type_::TITLE } else { type_::BODY })
                 .color(if active { p.text_primary } else { p.text_secondary })
                 .grow(1.0)

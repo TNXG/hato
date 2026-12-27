@@ -1,5 +1,7 @@
 //! UI state for hato: loaded domain collections, navigation, overlays, and pure transitions.
 
+use std::collections::HashMap;
+
 use hato_domain::{
     Account, AccountId, AppSettings, DesktopLayout, Draft, FilterRule, FilterTab, Folder, FolderId,
     MessageDetail, MessageId, MessageSummary, RuleId, SyncState, Tag, TagId, ThemeMode,
@@ -49,6 +51,14 @@ pub struct UndoSendToast {
     pub seconds_left: u8,
 }
 
+/// The older originals behind a collapsed message row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageCopies {
+    pub older: Vec<MessageId>,
+    /// Number of unread originals, including the visible representative if unread.
+    pub unread_count: u32,
+}
+
 /// Full UI state for the hato shell.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppState {
@@ -60,6 +70,8 @@ pub struct AppState {
     pub tags: Vec<Tag>,
     pub rules: Vec<FilterRule>,
     pub messages: Vec<MessageSummary>,
+    /// Additional originals keyed by their newest visible message.
+    pub duplicate_members: HashMap<MessageId, MessageCopies>,
     pub selected_message: Option<MessageDetail>,
     pub selected_folder: Option<FolderId>,
     pub selected_tag: Option<TagId>,
@@ -69,6 +81,8 @@ pub struct AppState {
     pub search_input: TextEdit,
     pub quotes_expanded: bool,
     pub status_notice: Option<String>,
+    /// A failed read-state upload remains pending until the next retry.
+    pub read_sync_error: Option<String>,
     pub active_route: Route,
     pub onboarding: OnboardingForm,
     pub sync_state: SyncState,
@@ -99,6 +113,7 @@ impl Default for AppState {
             tags: Vec::new(),
             rules: Vec::new(),
             messages: Vec::new(),
+            duplicate_members: HashMap::new(),
             selected_message: None,
             selected_folder: None,
             selected_tag: None,
@@ -108,6 +123,7 @@ impl Default for AppState {
             search_input: TextEdit::default(),
             quotes_expanded: false,
             status_notice: None,
+            read_sync_error: None,
             active_route: Route::Mail,
             onboarding: OnboardingForm::default(),
             sync_state: SyncState::Idle,
@@ -161,9 +177,12 @@ impl AppState {
         width < Self::MOBILE_BREAKPOINT
     }
 
-    /// Total unread messages across the loaded list, for the unified badge.
+    /// Total unread originals across the loaded list, including collapsed copies.
     pub fn unread_count(&self) -> u32 {
-        self.messages.iter().filter(|m| m.is_unread()).count() as u32
+        let visible = self.messages.iter().filter(|m| m.is_unread()).count() as u32;
+        self.duplicate_members.values().fold(visible, |count, group| {
+            count.saturating_add(group.unread_count.saturating_sub(1))
+        })
     }
 
     /// Whether a non-empty search query is active.

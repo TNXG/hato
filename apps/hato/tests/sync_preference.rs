@@ -75,6 +75,39 @@ fn http_capable_oauth_accounts_honor_the_preference_and_fallback() {
 }
 
 #[test]
+fn graph_only_builtin_folders_reach_the_http_account_instead_of_being_rejected_as_non_inbox() {
+    use hato_domain::{Folder, FolderId, FolderKind};
+    use hato_secret::{MemorySecretStore, SecretStore};
+    use std::sync::Arc;
+
+    let account = oauth_account(&["https://graph.microsoft.com/Mail.Read"], "outlook");
+    let secret: Arc<dyn SecretStore> = Arc::new(MemorySecretStore::new());
+    let mut worker = sync_worker::SyncWorker::new(secret).unwrap();
+    for kind in [FolderKind::Trash, FolderKind::Archive, FolderKind::Sent, FolderKind::Drafts, FolderKind::Junk] {
+        let folder = Folder {
+            id: FolderId::from(kind.as_str()), account_id: Some(account.id.clone()),
+            name: "本地化显示名".into(), kind, unread_count: 0,
+        };
+        worker.sync_folder(account.clone(), folder, vec![], vec![], OAuthSyncPreference::Auto);
+    }
+    let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+    let events = rt.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let mut events = Vec::new();
+            while events.len() < 5 {
+                events.extend(worker.drain_events());
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+            events
+        }).await.unwrap()
+    });
+    for event in events {
+        let sync_worker::SyncEvent::SyncFailed { message, .. } = event else { panic!("{event:?}") };
+        assert!(message.contains("未找到账户凭据"), "{message}");
+    }
+}
+
+#[test]
 fn missing_oauth_scopes_password_accounts_and_providers_without_http_stay_on_imap() {
     let gmail_without_api = oauth_account(&["openid", "email"], "gmail");
     assert_eq!(

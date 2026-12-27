@@ -241,7 +241,7 @@ fn outlook_oauth_requests_only_the_selected_resource_scopes() {
         oauth.scopes
     };
     let graph = scopes(OAuthSyncPreference::Auto);
-    assert!(graph.contains(&"https://graph.microsoft.com/Mail.Read".to_owned()));
+    assert!(graph.contains(&"https://graph.microsoft.com/Mail.ReadWrite".to_owned()));
     assert!(graph.contains(&"https://graph.microsoft.com/Mail.Send".to_owned()));
     assert!(!graph.iter().any(|scope| scope.contains("outlook.office.com")));
 
@@ -251,6 +251,6 @@ fn outlook_oauth_requests_only_the_selected_resource_scopes() {
     assert!(!imap.iter().any(|scope| scope.contains("graph.microsoft.com")));
 
     let http = scopes(OAuthSyncPreference::Http);
-    assert!(http.contains(&"https://graph.microsoft.com/Mail.Read".to_owned()));
+    assert!(http.contains(&"https://graph.microsoft.com/Mail.ReadWrite".to_owned()));
     assert!(!http.iter().any(|scope| scope.contains("outlook.office.com")));
 }

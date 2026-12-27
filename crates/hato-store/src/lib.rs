@@ -13,10 +13,13 @@ mod drafts;
 mod fts;
 mod messages;
 mod mutate;
+mod read_sync;
 mod rules;
 mod schema;
 
 use std::path::Path;
+
+pub use read_sync::PendingReadChange;
 
 use hato_domain::DomainError;
 use rusqlite::Connection;

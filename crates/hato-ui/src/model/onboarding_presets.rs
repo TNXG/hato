@@ -30,7 +30,7 @@ const OUTLOOK_HTTP_SCOPES: &[&str] = &[
     "openid",
     "email",
     "offline_access",
-    "https://graph.microsoft.com/Mail.Read",
+    "https://graph.microsoft.com/Mail.ReadWrite",
     "https://graph.microsoft.com/Mail.Send",
 ];
 

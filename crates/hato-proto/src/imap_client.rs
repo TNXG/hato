@@ -262,6 +262,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapClient<S> {
         Ok(DeltaBatch::new(added, Vec::new(), next_cursor))
     }
 
+    /// Set read state only while the mailbox still has the expected UID generation.
+    pub async fn set_read(
+        &mut self,
+        mailbox: &str,
+        uid_validity: u64,
+        uid: u64,
+        is_read: bool,
+    ) -> Result<(), ProtoError> {
+        let select = format!("SELECT {}", imap_quote(mailbox));
+        let frames = self.execute(&select).await?;
+        let status = parse_select_frames(&frames)?;
+        if status.uid_validity != Some(uid_validity) {
+            return Err(ProtoError::InvalidResponse(format!(
+                "IMAP UIDVALIDITY changed or missing: expected {uid_validity}, got {:?}",
+                status.uid_validity
+            )));
+        }
+        self.store_selected_flags(uid, is_read, &["\\Seen"]).await
+    }
+
     /// Add or remove flags on a single message UID.
     pub async fn store_flags(
         &mut self,
@@ -272,6 +292,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> ImapClient<S> {
     ) -> Result<(), ProtoError> {
         let select = format!("SELECT {}", imap_quote(mailbox));
         self.execute(&select).await?;
+        self.store_selected_flags(uid, add, flags).await
+    }
+
+    async fn store_selected_flags(
+        &mut self,
+        uid: u64,
+        add: bool,
+        flags: &[&str],
+    ) -> Result<(), ProtoError> {
         let operation = if add { "+FLAGS.SILENT" } else { "-FLAGS.SILENT" };
         let store = format!("UID STORE {uid} {operation} ({})", flags.join(" "));
         self.execute(&store).await?;

@@ -4,11 +4,11 @@
 //! pills), desktop icon buttons carry visible borders while mobile icons stay bare, and tooltips
 //! show the action label plus its keyboard shortcut.
 
-use hato_domain::{FilterTab, Tag};
+use hato_domain::{FilterTab, MessageSummary, Tag};
 use rune::tok::type_;
 use rune::{Color, El, HelpKey, Icon, IntoMemoKey, col, el, hairline, icon, row, text};
 
-use crate::model::AppState;
+use crate::model::{AppState, UiEffect};
 use crate::theme::icons;
 use crate::theme::ThemePalette;
 
@@ -74,6 +74,27 @@ pub fn mobile_bare_icon(
         .hover(palette.hover)
         .press(palette.selected)
         .child(icon(glyph, 20.0).color(palette.text_primary))
+}
+
+pub(crate) fn read_toggle_button(
+    key: &'static str,
+    message: &MessageSummary,
+    mobile: bool,
+    palette: &ThemePalette,
+) -> El {
+    let (glyph, label) = if message.is_read {
+        (&icons::MAIL, "标记为未读")
+    } else {
+        (&icons::MAIL_OPEN, "标记为已读")
+    };
+    let id = message.id.clone();
+    let button = if mobile {
+        mobile_bare_icon(key, glyph, palette)
+    } else {
+        desktop_icon_button(key, glyph, palette)
+    };
+    button.label(label).help(label)
+        .on_press(move |s: &mut AppState| s.queue_effect(UiEffect::ToggleRead(id.clone())))
 }
 
 /// Wires Rune's hover tooltip + shortcut keycap to `trigger` and records the hovered id in state.

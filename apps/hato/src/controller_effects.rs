@@ -82,6 +82,7 @@ impl HatoController {
     }
 
     pub(crate) fn refresh_inbox(&mut self, state: &mut AppState) -> Result<(), ControllerError> {
+        self.read_push_requested = true;
         let inbox_view = state.selected_tag.is_none() && state.selected_folder.as_ref()
             .map_or(true, |id| state.folders.iter()
                 .any(|folder| &folder.id == id && folder.kind == FolderKind::Inbox));
@@ -175,7 +176,10 @@ impl HatoController {
             .into_iter()
             .find(|account| &account.id == id);
         match account {
-            Some(account) => self.spawn_sync(state, account),
+            Some(account) => {
+                self.read_push_requested = true;
+                self.spawn_sync(state, account)
+            }
             None => {
                 state.status_notice = Some("未找到邮箱账号".to_owned());
                 Ok(())
@@ -224,16 +228,28 @@ impl HatoController {
             }))
     }
 
-    /// Drain background login/sync/send events and apply them to `state`.
+    /// Apply worker events and flush queued reader actions whenever a read batch is idle.
     pub fn poll_background(&mut self, state: &mut AppState) -> Result<bool, ControllerError> {
         let events = self.worker.drain_events();
-        if events.is_empty() {
-            return Ok(false);
-        }
+        let changed = !events.is_empty();
         for event in events {
             self.apply_sync_event(state, event)?;
         }
-        Ok(true)
+        if self.read_push_requested && self.read_pushes_in_flight == 0 {
+            let pending = self.store.pending_read_changes()?;
+            self.read_push_requested = false;
+            let mut by_account = std::collections::HashMap::<_, Vec<_>>::new();
+            for change in pending {
+                by_account.entry(change.account_id.clone()).or_default().push(change);
+            }
+            for account in &state.accounts {
+                if let Some(changes) = by_account.remove(&account.id) {
+                    self.worker.push_read_changes(account.clone(), changes);
+                    self.read_pushes_in_flight += 1;
+                }
+            }
+        }
+        Ok(changed)
     }
 
     /// Apply one background event to the store and UI state.
@@ -269,7 +285,21 @@ impl HatoController {
                     state.onboarding.can_cancel = false;
                     state.onboarding.connected = false;
                 }
+                self.read_push_requested = true;
                 self.spawn_sync(state, account)?;
+            }
+            SyncEvent::ReadPushFinished { confirmed, error } => {
+                self.read_pushes_in_flight -= 1;
+                if self.store.confirm_read_changes(&confirmed)? {
+                    self.refresh(state)?;
+                }
+                if error.is_some() || state.read_sync_error.is_some() {
+                    if !self.store.has_pending_read_changes()? {
+                        state.read_sync_error = None;
+                    } else if let Some(error) = error {
+                        state.read_sync_error = Some(error);
+                    }
+                }
             }
             SyncEvent::SyncCompleted { account_id, folder_name, folder_id, folders, batch } => {
                 for folder in &folders {

@@ -7,6 +7,7 @@ use rune::{Color, El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::TextInput;
 
 use super::density::{Metrics, metrics};
+use super::list::row_subject;
 use crate::components::{divider, underline_filter_tab};
 use crate::model::{AppState, UiEffect};
 use crate::theme::ThemePalette;
@@ -200,7 +201,7 @@ fn table_row(message: &MessageSummary, selected: bool, m: &Metrics, p: &ThemePal
                             .grow(1.0).truncate()),
                 )
                 .child(
-                    text(message.subject.clone())
+                    text(row_subject(message))
                         .font(if unread { type_::TITLE } else { type_::BODY })
                         .color(if unread { p.text_primary } else { p.text_secondary })
                         .grow(1.0).min_w(0.0).truncate(),

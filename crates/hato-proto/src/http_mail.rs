@@ -8,7 +8,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hato_domain::{
-    AccountId, AccountServerConfig, AuthMethod, Draft, EmailAddress, FolderId, MessageDetail,
+    AccountId, AccountServerConfig, AuthMethod, Draft, EmailAddress, FolderId, FolderKind, MessageDetail,
     MessageId, ThreadId,
 };
 use crate::backend::SyncCursor;
@@ -90,6 +90,23 @@ impl HttpMailProvider {
         })
     }
 
+    /// Whether the account's granted OAuth scopes allow changing mail read state.
+    pub fn has_read_write_scope(self, server: &AccountServerConfig) -> bool {
+        let AuthMethod::OAuth2(cfg) = &server.auth else {
+            return false;
+        };
+        cfg.scopes.iter().any(|scope| match self {
+            Self::Gmail => matches!(
+                scope.as_str(),
+                "https://mail.google.com/" | "https://www.googleapis.com/auth/gmail.modify"
+            ),
+            Self::MicrosoftGraph => matches!(
+                scope.as_str(),
+                "https://graph.microsoft.com/Mail.ReadWrite" | "Mail.ReadWrite"
+            ),
+        })
+    }
+
     /// Whether the account's granted OAuth scopes allow sending mail over HTTP.
     pub fn has_send_scope(self, server: &AccountServerConfig) -> bool {
         let AuthMethod::OAuth2(cfg) = &server.auth else {
@@ -140,19 +157,28 @@ impl HttpMailClient {
         }
     }
 
-    /// Fetch the newest inbox messages as a delta batch.
-    pub async fn sync_inbox(
+    /// Fetch the newest messages from a provider's built-in folder.
+    pub async fn sync_folder(
         &self,
         account_id: &AccountId,
         folder_id: &FolderId,
-        _cursor: &SyncCursor,
+        kind: FolderKind,
         max_messages: usize,
     ) -> Result<DeltaBatch, ProtoError> {
         let limit = max_messages.clamp(1, 100);
         let added = match self.provider {
-            HttpMailProvider::Gmail => self.sync_gmail(account_id, folder_id, limit).await?,
+            HttpMailProvider::Gmail => self.sync_gmail(account_id, folder_id, kind, limit).await?,
             HttpMailProvider::MicrosoftGraph => {
-                self.sync_graph(account_id, folder_id, limit).await?
+                let mailbox = match kind {
+                    FolderKind::Inbox => "inbox",
+                    FolderKind::Sent => "sentitems",
+                    FolderKind::Drafts => "drafts",
+                    FolderKind::Trash => "deleteditems",
+                    FolderKind::Junk => "junkemail",
+                    FolderKind::Archive => "archive",
+                    _ => return Err(unsupported_folder(kind)),
+                };
+                self.sync_graph(account_id, folder_id, mailbox, limit).await?
             }
         };
         Ok(DeltaBatch::new(added, Vec::new(), SyncCursor::new(1, 0, 0)))
@@ -170,6 +196,44 @@ impl HttpMailClient {
         }
     }
 
+    /// Set a provider message's read state without changing its other labels or fields.
+    pub async fn set_read(&self, remote_id: &str, is_read: bool) -> Result<(), ProtoError> {
+        let (method, path, payload) = match self.provider {
+            HttpMailProvider::Gmail => (
+                "POST",
+                "users/me/messages",
+                if is_read {
+                    json!({"removeLabelIds": ["UNREAD"]})
+                } else {
+                    json!({"addLabelIds": ["UNREAD"]})
+                },
+            ),
+            HttpMailProvider::MicrosoftGraph => (
+                "PATCH",
+                "me/messages",
+                json!({"isRead": is_read}),
+            ),
+        };
+        let mut url = Url::parse(&format!("{}/{path}", self.base_url))
+            .map_err(|err| api_error(err.to_string()))?;
+        {
+            let mut segments = url.path_segments_mut()
+                .map_err(|_| api_error("invalid HTTP mail API base URL".to_owned()))?;
+            segments.push(remote_id);
+            if self.provider == HttpMailProvider::Gmail {
+                segments.push("modify");
+            }
+        }
+        let response = self.request(method, url.as_str())
+            .body("application/json", payload.to_string().into_bytes())
+            .send()
+            .await?;
+        if !response.is_success() {
+            return Err(http_error(self.provider.label(), &response));
+        }
+        Ok(())
+    }
+
     fn request(&self, method: &'static str, url: &str) -> HttpRequest {
         HttpRequest::new(method, url)
             .header("Authorization", format!("Bearer {}", self.access_token))
@@ -184,30 +248,45 @@ impl HttpMailClient {
         &self,
         account_id: &AccountId,
         folder_id: &FolderId,
+        kind: FolderKind,
         limit: usize,
     ) -> Result<Vec<MessageDetail>, ProtoError> {
+        let label = match kind {
+            FolderKind::Inbox => Some("INBOX"),
+            FolderKind::Sent => Some("SENT"),
+            FolderKind::Drafts => Some("DRAFT"),
+            FolderKind::Trash => Some("TRASH"),
+            FolderKind::Junk => Some("SPAM"),
+            FolderKind::Archive => None,
+            _ => return Err(unsupported_folder(kind)),
+        };
         let mut list_url = Url::parse(&format!("{}/users/me/messages", self.base_url))
             .map_err(|err| api_error(err.to_string()))?;
-        list_url
-            .query_pairs_mut()
-            .append_pair("labelIds", "INBOX")
-            .append_pair("maxResults", &limit.to_string());
+        {
+            let mut query = list_url.query_pairs_mut();
+            if let Some(label) = label {
+                query.append_pair("labelIds", label);
+            } else {
+                // Gmail has no Archive label.
+                query.append_pair("q", "-in:inbox -in:sent -in:drafts");
+            }
+            query.append_pair("maxResults", &limit.to_string());
+            if matches!(kind, FolderKind::Junk | FolderKind::Trash) {
+                query.append_pair("includeSpamTrash", "true");
+            }
+        }
         let list = self.get_json(list_url.as_str()).await?;
-        let ids = list
-            .get("messages")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .take(limit)
-                    .filter_map(|item| item.get("id").and_then(Value::as_str))
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let mut messages = Vec::with_capacity(ids.len());
-        for id in ids {
-            messages.push(self.fetch_gmail_message(account_id, folder_id, &id).await?);
+        let items = list.get("messages").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        let mut messages = Vec::with_capacity(items.len().min(limit));
+        for id in items.iter().take(limit).filter_map(|item| item.get("id").and_then(Value::as_str)) {
+            // Retain existing inbox ids. Other labels need their own local row because a
+            // Gmail message can be in more than one label and the store has one folder per row.
+            let local_id = if kind == FolderKind::Inbox {
+                MessageId::new(format!("gmail:{id}"))
+            } else {
+                MessageId::new(format!("gmail-folder:{}:{folder_id}:{id}", folder_id.as_str().len()))
+            };
+            messages.push(self.fetch_gmail_message(account_id, folder_id, id, local_id).await?);
         }
         Ok(messages)
     }
@@ -217,6 +296,7 @@ impl HttpMailClient {
         account_id: &AccountId,
         folder_id: &FolderId,
         id: &str,
+        local_id: MessageId,
     ) -> Result<MessageDetail, ProtoError> {
         let mut url = Url::parse(&format!("{}/users/me/messages", self.base_url))
             .map_err(|err| api_error(err.to_string()))?;
@@ -244,9 +324,8 @@ impl HttpMailClient {
         if labels.contains(&"STARRED") {
             flags.push("\\Flagged".to_owned());
         }
-        let message_id = MessageId::new(format!("gmail:{id}"));
         let mut detail = detail_from_bytes(
-            message_id,
+            local_id,
             account_id.clone(),
             folder_id.clone(),
             &bytes,
@@ -262,9 +341,10 @@ impl HttpMailClient {
         &self,
         account_id: &AccountId,
         folder_id: &FolderId,
+        mailbox: &str,
         limit: usize,
     ) -> Result<Vec<MessageDetail>, ProtoError> {
-        let mut list_url = Url::parse(&format!("{}/me/mailFolders/inbox/messages", self.base_url))
+        let mut list_url = Url::parse(&format!("{}/me/mailFolders/{mailbox}/messages", self.base_url))
             .map_err(|err| api_error(err.to_string()))?;
         list_url
             .query_pairs_mut()
@@ -369,6 +449,10 @@ impl HttpMailClient {
         }
         Ok("graph:sent".to_owned())
     }
+}
+
+fn unsupported_folder(kind: FolderKind) -> ProtoError {
+    ProtoError::InvalidInput(format!("HTTP 邮件接口不支持该文件夹：{kind}"))
 }
 
 fn recipients(addresses: &[EmailAddress]) -> Value {

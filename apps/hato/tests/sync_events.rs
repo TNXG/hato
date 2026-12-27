@@ -296,7 +296,7 @@ fn refreshing_virtual_or_local_folder_does_not_start_inbox_sync() {
 
 #[test]
 fn selected_trash_and_junk_resolve_only_their_account_and_exact_remote_mailbox() {
-    use hato_domain::FolderKind;
+    use hato_domain::{Folder, FolderKind};
     use hato_proto::ImapMailbox;
     let controller = HatoController::open_in_memory().unwrap();
     for id in ["acc-1", "acc-2"] {
@@ -304,6 +304,11 @@ fn selected_trash_and_junk_resolve_only_their_account_and_exact_remote_mailbox()
         controller.store().upsert_account(&account).unwrap();
         controller.store().ensure_default_folders(&account.id).unwrap();
     }
+    let legacy_junk_id = FolderId::from("older-junk-id");
+    controller.store().upsert_folder(&Folder {
+        id: legacy_junk_id.clone(), account_id: Some(AccountId::from("acc-2")),
+        name: "垃圾邮件".into(), kind: FolderKind::Custom, unread_count: 0,
+    }).unwrap();
     let mut state = controller.hydrate().unwrap();
     state.selected_folder = Some(FolderId::from("acc-2-trash"));
     let targets = controller.refresh_targets(&state).unwrap();
@@ -327,9 +332,12 @@ fn selected_trash_and_junk_resolve_only_their_account_and_exact_remote_mailbox()
         controller.store().upsert_folder(folder).unwrap();
     }
     assert!(!catalog.iter().any(|(name, _)| name == "Parent"));
-    for name in ["垃圾邮件", "项目/客户 A"] {
+    for (name, kind) in [("垃圾邮件", FolderKind::Junk), ("项目/客户 A", FolderKind::Custom)] {
         let (_, folder) = catalog.iter().find(|(wire_name, _)| wire_name == name).unwrap();
-        assert_eq!(folder.kind, FolderKind::Custom);
+        assert_eq!(folder.kind, kind);
+        if kind == FolderKind::Junk {
+            assert_eq!(folder.id, legacy_junk_id);
+        }
         state.selected_folder = Some(folder.id.clone());
         let targets = controller.refresh_targets(&state).unwrap();
         assert_eq!(targets.len(), 1);
@@ -397,7 +405,7 @@ fn empty_non_inbox_completion_persists_catalog_and_filters_its_explicit_local_fo
     let remote_trash = Folder { id: trash.clone(), account_id: Some(account_id.clone()),
         name: "废纸篓".into(), kind: FolderKind::Trash, unread_count: 0 };
     let junk = Folder { id: FolderId::from("remote-junk"), account_id: Some(account_id.clone()),
-        name: "垃圾邮件".into(), kind: FolderKind::Custom, unread_count: 0 };
+        name: "垃圾邮件".into(), kind: FolderKind::Junk, unread_count: 0 };
     controller.apply_sync_event(&mut state, SyncEvent::SyncCompleted {
         account_id: account_id.clone(), folder_name: "废纸篓".into(),
         folder_id: trash.clone(), folders: vec![remote_trash, junk.clone()],

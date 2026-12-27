@@ -32,6 +32,7 @@ pub(crate) fn parse_folder_kind(value: &str) -> Result<FolderKind, StoreError> {
         FolderKind::Sent,
         FolderKind::Archive,
         FolderKind::Trash,
+        FolderKind::Junk,
         FolderKind::Custom,
     ] {
         if kind.as_str() == value {

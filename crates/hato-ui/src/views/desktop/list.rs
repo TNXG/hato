@@ -11,6 +11,7 @@ use crate::components::{divider, tag_badge, underline_filter_tab};
 use crate::model::{AppState, UiEffect};
 use crate::theme::ThemePalette;
 use crate::theme::icons;
+use crate::views::selected_list_title;
 
 /// Width of the Z2 list pane in logical points.
 pub const LIST_WIDTH: f32 = 356.0;
@@ -29,25 +30,11 @@ pub fn list_view(state: &AppState, p: &ThemePalette) -> El {
         .child(list_rows(&messages, state, &m, p))
 }
 
-fn pane_title(state: &AppState) -> String {
-    if let Some(tag_id) = &state.selected_tag
-        && let Some(tag) = state.tags.iter().find(|t| &t.id == tag_id)
-    {
-        return tag.name.clone();
-    }
-    if let Some(folder_id) = &state.selected_folder
-        && let Some(folder) = state.folders.iter().find(|f| &f.id == folder_id)
-    {
-        return folder.name.clone();
-    }
-    "统一收件箱".to_owned()
-}
-
 fn header(state: &AppState, m: &Metrics, p: &ThemePalette) -> El {
     let unread = state.unread_count();
     let pad_x = if m.compact { 10.0 } else { 12.0 };
     let mut title_row = row().grow(1.0).min_w(0.0).items_center().justify_between().gap(8.0)
-        .child(text(pane_title(state)).font(type_::TITLE).color(p.text_primary).truncate());
+        .child(text(selected_list_title(state).to_owned()).font(type_::TITLE).color(p.text_primary).truncate());
     if unread > 0 {
         title_row = title_row.child(unread_tag(unread, p));
     }
@@ -122,6 +109,14 @@ fn list_rows(
     list
 }
 
+pub(super) fn row_subject(message: &MessageSummary) -> String {
+    if message.is_threaded() {
+        format!("{} ({})", message.subject, message.thread_count)
+    } else {
+        message.subject.clone()
+    }
+}
+
 fn message_row(
     message: &MessageSummary,
     selected: bool,
@@ -131,11 +126,7 @@ fn message_row(
 ) -> El {
     let unread = message.is_unread();
     let id = message.id.clone();
-    let subject = if message.thread_count > 1 {
-        format!("{} ({})", message.subject, message.thread_count)
-    } else {
-        message.subject.clone()
-    };
+    let subject = row_subject(message);
     let mut top = row().w_full().min_w(0.0).items_center().gap(6.0)
         .child(text(message.from.short_label().to_owned())
             .font(if unread { type_::TITLE } else { type_::BODY })

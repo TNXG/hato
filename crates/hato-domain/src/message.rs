@@ -25,6 +25,45 @@ impl PgpStatus {
     }
 }
 
+/// Server coordinates encoded in a downloaded message's local id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RemoteMessageRef<'a> {
+    Gmail(&'a str),
+    Graph(&'a str),
+    Imap { account: &'a str, mailbox: &'a str, uid_validity: u64, uid: u64 },
+}
+
+impl<'a> RemoteMessageRef<'a> {
+    /// Resolve a downloaded message without treating local imports or sent copies as remote.
+    pub fn from_id(id: &'a MessageId) -> Option<Self> {
+        let id = id.as_str();
+        if let Some(remote) = id.strip_prefix("gmail:") {
+            return (!remote.is_empty()).then_some(Self::Gmail(remote));
+        }
+        if let Some(stamped) = id.strip_prefix("gmail-folder:") {
+            let (_, remote) = take_sized_component(stamped)?;
+            return (!remote.is_empty()).then_some(Self::Gmail(remote));
+        }
+        if let Some(remote) = id.strip_prefix("graph:") {
+            return (!remote.is_empty()).then_some(Self::Graph(remote));
+        }
+        let (account, tail) = take_sized_component(id.strip_prefix("imap:")?)?;
+        let (mailbox, tail) = take_sized_component(tail)?;
+        let (uid_validity, uid) = tail.split_once(':')?;
+        let uid_validity = uid_validity.parse().ok()?;
+        let uid = uid.parse().ok()?;
+        (uid_validity != 0 && uid != 0).then_some(Self::Imap { account, mailbox, uid_validity, uid })
+    }
+}
+
+fn take_sized_component(encoded: &str) -> Option<(&str, &str)> {
+    let (len, tail) = encoded.split_once(':')?;
+    let len = len.parse::<usize>().ok()?;
+    let field = tail.get(..len)?;
+    let rest = tail.get(len..)?.strip_prefix(':')?;
+    (!field.is_empty()).then_some((field, rest))
+}
+
 /// Lightweight attachment metadata shown in lists and the reader header.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentMeta {

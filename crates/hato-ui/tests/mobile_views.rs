@@ -136,13 +136,20 @@ fn mobile_drawer_overlay_navigates_folders_accounts_tags_and_settings() {
     assert!(!rt.state.mobile_drawer_open);
 
     let mut state = demo_state();
+    state.folders.push(hato_domain::Folder {
+        id: "acc-1-inbox".into(),
+        account_id: Some("acc-1".into()),
+        name: "INBOX".into(),
+        kind: hato_domain::FolderKind::Inbox,
+        unread_count: 0,
+    });
     state.open_mobile_drawer();
     let mut rt = Runtime::new(state, drawer_stage, (390.0, 844.0), Env::new(false, 1.0));
     rt.frame(0.0);
     click(&mut rt, "mobile-account-row-acc-1");
     assert_eq!(
         rt.state.selected_folder.as_ref().map(|f| f.as_str()),
-        Some("work-projects")
+        Some("acc-1-inbox")
     );
     assert!(!rt.state.mobile_drawer_open);
 

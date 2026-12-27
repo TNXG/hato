@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use hato_domain::{
     AttachmentMeta, FilterTab, FolderId, MessageDetail, MessageId, MessageSummary, TagId,
 };
@@ -93,6 +95,41 @@ impl MailStore {
             messages.push(row_to_summary(row)?);
         }
         Ok(messages)
+    }
+
+    /// Map each duplicate candidate to the next older copy in the same account and folder.
+    ///
+    /// Compare the complete stored bodies, not snippets alone. Attachments are excluded:
+    /// the store has their metadata but cannot establish that their contents are equal.
+    pub fn adjacent_duplicate_candidates(&self) -> Result<HashMap<MessageId, MessageId>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "WITH ordered AS (
+                 SELECT id, LEAD(id) OVER (
+                     PARTITION BY account_id, folder_id ORDER BY sent_at_epoch DESC, id
+                 ) AS next_id
+                 FROM messages
+             )
+             SELECT newer.id, older.id
+             FROM ordered
+             JOIN messages newer ON newer.id = ordered.id
+             JOIN messages older ON older.id = ordered.next_id
+             WHERE newer.has_attachments = 0 AND older.has_attachments = 0
+               AND newer.subject = older.subject
+               AND newer.from_address = older.from_address
+               AND newer.from_name IS older.from_name
+               AND newer.to_json = older.to_json AND newer.cc_json = older.cc_json
+               AND newer.pgp_kind = older.pgp_kind AND newer.pgp_key_id IS older.pgp_key_id
+               AND (newer.body_text != '' OR COALESCE(newer.body_html, '') != '')
+               AND newer.snippet = older.snippet
+               AND newer.body_text = older.body_text AND newer.body_html IS older.body_html
+               AND newer.blocked_remote_images = older.blocked_remote_images
+               AND newer.quoted_history_count = older.quoted_history_count
+               AND newer.quoted_preview IS older.quoted_preview",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((MessageId::new(row.get::<_, String>(0)?), MessageId::new(row.get::<_, String>(1)?)))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Load a full message payload, including body, headers, tags, and attachments.
@@ -193,7 +230,7 @@ pub(crate) fn upsert_message_conn(
              sent_at_epoch = excluded.sent_at_epoch,
              display_time = excluded.display_time,
              size_bytes = excluded.size_bytes,
-             is_read = excluded.is_read,
+             is_read = COALESCE(messages.local_read, excluded.is_read),
              is_starred = excluded.is_starred,
              has_attachments = excluded.has_attachments,
              thread_count = excluded.thread_count,
