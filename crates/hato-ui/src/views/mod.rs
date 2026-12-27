@@ -5,6 +5,7 @@ pub mod compose;
 pub mod desktop;
 pub mod mobile;
 pub mod onboarding;
+mod reader_body;
 pub mod settings;
 
 use rune::{Cursor, Cx, El, col, el};
@@ -25,15 +26,16 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     let mobile = AppState::is_mobile_width(cx.window_size().0);
     let fill = if mobile { p.list } else { p.sidebar };
     let maximized = cx.is_maximized();
+    let scale = cx.env().scale;
     let content = if mobile {
         col().key("hato-content").w_full().h_full().min_h(0.0)
-            .child(shell(state, &p, true))
+            .child(shell(state, &p, true, scale))
     } else {
         col().key("hato-content").w_full().h_full().min_h(0.0)
             .child(desktop::titlebar_view(state, &p, maximized))
             .child(
                 el().key("hato-content-body").grow(1.0).min_h(0.0).w_full()
-                    .child(shell(state, &p, false)),
+                    .child(shell(state, &p, false, scale)),
             )
     };
     let mut root = el().key("hato-root").w_full().h_full().fill(fill).child(content);
@@ -46,11 +48,11 @@ pub fn view(state: &AppState, cx: &mut Cx<AppState>) -> El {
     root
 }
 
-fn shell(state: &AppState, p: &crate::theme::ThemePalette, mobile: bool) -> El {
+fn shell(state: &AppState, p: &crate::theme::ThemePalette, mobile: bool, scale: f32) -> El {
     match &state.active_route {
         Route::Onboarding => onboarding::onboarding_view(state, p, mobile),
-        Route::Mail if mobile => mobile::mail_view(state, p),
-        Route::Mail => desktop::mail_view(state, p),
+        Route::Mail if mobile => mobile::mail_view(state, p, scale),
+        Route::Mail => desktop::mail_view(state, p, scale),
         Route::Compose(draft) => compose::composer_view(state, draft, p),
         Route::Settings(_) => settings::settings_view(state, p, mobile),
     }

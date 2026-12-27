@@ -15,9 +15,9 @@ pub use inbox::mobile_inbox_view;
 pub use reader::mobile_reader_view;
 
 /// Mobile mail workspace: inbox or reader, with the drawer always overlaid on top when open.
-pub fn mail_view(state: &AppState, p: &ThemePalette) -> El {
+pub fn mail_view(state: &AppState, p: &ThemePalette, scale: f32) -> El {
     let base = if state.selected_message.is_some() {
-        mobile_reader_view(state, p)
+        mobile_reader_view(state, p, scale)
     } else {
         mobile_inbox_view(state, p)
     };

@@ -27,7 +27,7 @@ pub use table::table_view;
 pub use titlebar::{TITLEBAR_HEIGHT, titlebar_view};
 
 /// Desktop mail workspace honoring the active [`DesktopLayout`] with draggable pane dividers.
-pub fn mail_view(state: &AppState, p: &ThemePalette) -> El {
+pub fn mail_view(state: &AppState, p: &ThemePalette, scale: f32) -> El {
     let (sidebar_w, list_w) = resize::effective_widths(state);
     let sidebar = sidebar_view(state, p).w(sidebar_w);
     let panes = row()
@@ -40,7 +40,7 @@ pub fn mail_view(state: &AppState, p: &ThemePalette) -> El {
     let panes = match state.settings.layout {
         DesktopLayout::ThreePane => panes
             .child(list_view(state, p).w(list_w))
-            .child(reader_view(state, p)),
+            .child(reader_view(state, p, scale)),
         DesktopLayout::HorizontalTable => {
             let ratio = resize::effective_table_ratio(state);
             let stacked = col()
@@ -50,7 +50,7 @@ pub fn mail_view(state: &AppState, p: &ThemePalette) -> El {
                 .min_w(0.0)
                 .min_h(0.0)
                 .child(table_view(state, p).grow(ratio))
-                .child(reader_view(state, p).grow(1.0 - ratio));
+                .child(reader_view(state, p, scale).grow(1.0 - ratio));
             let handle_track = col()
                 .key("table-resize-track")
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

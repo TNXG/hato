@@ -31,8 +31,8 @@ fn table_stage(state: &AppState, _: &mut Cx<AppState>) -> El {
     table_view(state, &palette(state.settings.theme))
 }
 
-fn reader_stage(state: &AppState, _: &mut Cx<AppState>) -> El {
-    reader_view(state, &palette(state.settings.theme))
+fn reader_stage(state: &AppState, cx: &mut Cx<AppState>) -> El {
+    reader_view(state, &palette(state.settings.theme), cx.env().scale)
 }
 
 fn settle(rt: &mut Runtime<AppState>) {
@@ -186,9 +186,6 @@ fn reader_view_quotes_privacy_and_toolbar_actions() {
     click(&mut rt, "reader-quotes-toggle");
     assert!(!rt.state.quotes_expanded);
     assert!(!live(&rt, "reader-quotes-body"));
-    click(&mut rt, "reader-show-images");
-    assert!(rt.state.show_remote_images);
-    assert!(!live(&rt, "reader-privacy-banner"));
     click(&mut rt, "reader-star");
     click(&mut rt, "reader-archive");
     click(&mut rt, "reader-trash");

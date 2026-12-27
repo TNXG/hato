@@ -80,8 +80,6 @@ fn compact_views_keep_all_interactions_working() {
     click(&mut rt, "reader-quotes-toggle");
     assert!(rt.state.quotes_expanded);
     assert!(live(&rt, "reader-quotes-body"));
-    click(&mut rt, "reader-show-images");
-    assert!(rt.state.show_remote_images);
     click(&mut rt, "reader-star");
     click(&mut rt, "reader-archive");
     click(&mut rt, "reader-trash");

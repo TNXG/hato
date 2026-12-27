@@ -10,9 +10,10 @@ use crate::model::{AppState, UiEffect};
 use crate::theme::ThemePalette;
 use crate::theme::icons;
 use crate::views::desktop::density::{Metrics, metrics};
+use crate::views::reader_body;
 
 /// Mobile reading surface; renders a quiet empty state when nothing is selected.
-pub fn mobile_reader_view(state: &AppState, p: &ThemePalette) -> El {
+pub fn mobile_reader_view(state: &AppState, p: &ThemePalette, scale: f32) -> El {
     let root = col().key("mobile-reader").w_full().h_full().fill(p.reading).min_h(0.0);
     let Some(detail) = state.selected_message.as_ref() else {
         return root
@@ -27,7 +28,7 @@ pub fn mobile_reader_view(state: &AppState, p: &ThemePalette) -> El {
     let m = metrics(state);
     root.child(top_bar(detail, p))
         .child(divider(p))
-        .child(surface(state, detail, &m, p).grow(1.0).min_h(0.0))
+        .child(surface(state, detail, &m, p, scale).grow(1.0).min_h(0.0))
         .child(divider(p))
         .child(action_bar(detail, p))
 }
@@ -62,19 +63,23 @@ fn surface(
     detail: &MessageDetail,
     m: &Metrics,
     p: &ThemePalette,
+    scale: f32,
 ) -> El {
     let mut body = col().key("mobile-reader-surface").w_full()
         .gap(m.mobile_reader_gap).px(m.mobile_reader_px).py(m.mobile_reader_py)
         .fill(p.reading).scroll(ScrollSpec::default());
-    if detail.quoted_history_count > 0 {
+    let has_history = detail.quoted_history_count > 0;
+    if has_history {
         body = body.child(history_strip(state, detail, m, p));
     }
     body = body.child(header(detail, m, p));
     if detail.blocked_remote_images > 0 {
-        body = body.child(remote_banner(state, detail.blocked_remote_images, m, p));
+        body = body.child(remote_banner(detail.blocked_remote_images, m, p));
     }
-    body = body.child(text(detail.reader_text().to_owned()).key("mobile-reader-body")
-        .w_full().font(type_::BODY).color(p.text_primary).wrap());
+    body = body.child(col().key("mobile-reader-body").w_full().min_w(0.0)
+        .child(reader_body::body(
+            detail, !has_history || state.quotes_expanded, type_::BODY, p.text_primary, m.body_gap, scale,
+        )));
     if !detail.attachments.is_empty() {
         body = body.child(attachments(detail, p));
     }
@@ -145,17 +150,13 @@ fn pgp_badge(pgp: &PgpStatus, p: &ThemePalette) -> Option<El> {
         .child(text(label).font(type_::LABEL).color(tone)))
 }
 
-fn remote_banner(state: &AppState, blocked: u32, m: &Metrics, p: &ThemePalette) -> El {
-    let shown = state.show_remote_images;
-    let label = if shown { format!("已显示 {blocked} 张远程图片") } else { format!("已阻止 {blocked} 张远程图片") };
+fn remote_banner(blocked: u32, m: &Metrics, p: &ThemePalette) -> El {
     let pad_y = if m.compact { 6.0 } else { 8.0 };
     row().key("mobile-remote-banner").w_full().items_center().gap(8.0).px(10.0).py(pad_y)
         .radius(8.0).fill(p.input).border(1.0, p.border)
         .child(icon(&icons::IMAGE_OFF, 16.0).color(p.text_secondary))
-        .child(text(label).font(type_::LABEL).color(p.text_secondary).grow(1.0).single_line())
-        .child(text(if shown { "隐藏" } else { "显示图片" }).key("mobile-remote-toggle")
-            .role("button").font(type_::LABEL).color(p.accent).px(6.0).py(4.0).radius(6.0)
-            .hover(p.hover).on_press(|s: &mut AppState| s.show_remote_images = !s.show_remote_images))
+        .child(text(format!("已阻止 {blocked} 张远程图片")).font(type_::LABEL)
+            .color(p.text_secondary).grow(1.0).wrap())
 }
 
 fn attachments(detail: &MessageDetail, p: &ThemePalette) -> El {

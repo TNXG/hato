@@ -67,7 +67,6 @@ pub struct AppState {
     pub filter_tab: FilterTab,
     pub search_query: String,
     pub search_input: TextEdit,
-    pub show_remote_images: bool,
     pub quotes_expanded: bool,
     pub status_notice: Option<String>,
     pub active_route: Route,
@@ -107,7 +106,6 @@ impl Default for AppState {
             filter_tab: FilterTab::default(),
             search_query: String::new(),
             search_input: TextEdit::default(),
-            show_remote_images: false,
             quotes_expanded: false,
             status_notice: None,
             active_route: Route::Mail,
@@ -182,7 +180,6 @@ impl AppState {
     fn leave_reader(&mut self) {
         self.selected_message = None;
         self.quotes_expanded = false;
-        self.show_remote_images = false;
     }
     pub fn open_mail(&mut self) { self.active_route = Route::Mail; self.reset_transient(); }
     pub fn open_compose(&mut self, draft: Draft) {
@@ -225,7 +222,6 @@ impl AppState {
         self.selected_message = Some(detail);
         self.swiped_row = None;
         self.quotes_expanded = false;
-        self.show_remote_images = false;
     }
 
     pub fn clear_selected_message(&mut self) {

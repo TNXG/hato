@@ -10,9 +10,10 @@ use crate::components::{desktop_icon_button, divider, hover_tooltip};
 use crate::model::{AppState, UiEffect};
 use crate::theme::ThemePalette;
 use crate::theme::icons;
+use crate::views::reader_body;
 
 /// Z3 reading pane for the selected message, or a quiet placeholder when nothing is open.
-pub fn reader_view(state: &AppState, p: &ThemePalette) -> El {
+pub fn reader_view(state: &AppState, p: &ThemePalette, scale: f32) -> El {
     let m = metrics(state);
     let root = col()
         .key("reader-pane")
@@ -24,10 +25,10 @@ pub fn reader_view(state: &AppState, p: &ThemePalette) -> El {
             .child(text("选择一封邮件开始阅读").font(type_::BODY).color(p.text_muted));
     };
     let mut pane = root.child(toolbar(detail, &m, p)).child(header(detail, &m, p));
-    if let Some(banner) = privacy_banner(state, detail, &m, p) {
+    if let Some(banner) = privacy_banner(detail, &m, p) {
         pane = pane.child(banner);
     }
-    pane.child(body(state, detail, &m, p))
+    pane.child(body(state, detail, &m, p, scale))
 }
 
 fn toolbar(detail: &MessageDetail, m: &Metrics, p: &ThemePalette) -> El {
@@ -181,22 +182,11 @@ fn pgp_badge(pgp: &PgpStatus, p: &ThemePalette) -> Option<El> {
     )
 }
 
-fn privacy_banner(
-    state: &AppState,
-    detail: &MessageDetail,
-    m: &Metrics,
-    p: &ThemePalette,
-) -> Option<El> {
-    if detail.blocked_remote_images == 0 || state.show_remote_images {
+fn privacy_banner(detail: &MessageDetail, m: &Metrics, p: &ThemePalette) -> Option<El> {
+    let count = detail.blocked_remote_images;
+    if count == 0 {
         return None;
     }
-    let count = detail.blocked_remote_images;
-    let action = row().key("reader-show-images").role("button").label("显示图片")
-        .w_fit().px(8.0).py(3.0).radius(6.0)
-        .fill(p.warning.alpha(0.18)).border(1.0, p.warning.alpha(0.42))
-        .hover(p.warning.alpha(0.28)).press(p.warning.alpha(0.36))
-        .on_press(|s: &mut AppState| s.show_remote_images = true)
-        .child(text("显示图片").font(type_::LABEL).color(p.text_primary));
     let pad_y = if m.compact { 6.0 } else { 8.0 };
     Some(
         row().key("reader-privacy-banner").w_full().items_center().gap(8.0).px(m.head_px).py(pad_y)
@@ -205,22 +195,20 @@ fn privacy_banner(
                     .fill(p.warning.alpha(0.12)).border(1.0, p.warning.alpha(0.38))
                     .child(icon(&icons::IMAGE_OFF, 15.0).color(p.warning))
                     .child(text(format!("已拦截 {count} 张远程图片以保护隐私"))
-                        .font(type_::LABEL).color(p.text_primary).grow(1.0).truncate())
-                    .child(action),
+                        .font(type_::LABEL).color(p.text_primary).grow(1.0).truncate()),
             ),
     )
 }
 
-fn body(state: &AppState, detail: &MessageDetail, m: &Metrics, p: &ThemePalette) -> El {
+fn body(state: &AppState, detail: &MessageDetail, m: &Metrics, p: &ThemePalette, scale: f32) -> El {
     let style = TextStyle::new(13.5, 400.0).lh(m.body_lh);
+    let has_history = detail.quoted_history_count > 0 || detail.quoted_preview.is_some();
     let mut content = col().key("reader-content").w_full()
-        .px(m.body_px).pt(m.body_pt).pb(m.body_pb).gap(m.body_gap);
-    for paragraph in detail.reader_text().split("\n\n").filter(|block| !block.trim().is_empty()) {
-        content = content.child(
-            text(paragraph.trim().to_owned()).font(style).color(p.text_primary).wrap(),
-        );
-    }
-    if detail.quoted_history_count > 0 || detail.quoted_preview.is_some() {
+        .px(m.body_px).pt(m.body_pt).pb(m.body_pb).gap(m.body_gap)
+        .child(reader_body::body(
+            detail, !has_history || state.quotes_expanded, style, p.text_primary, m.body_gap, scale,
+        ));
+    if has_history {
         let mut quotes = col().key("reader-quotes").w_full()
             .gap(if m.compact { 4.0 } else { 6.0 }).pt(if m.compact { 2.0 } else { 6.0 });
         let count = detail.quoted_history_count;

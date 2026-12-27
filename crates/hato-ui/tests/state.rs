@@ -58,7 +58,7 @@ fn route_transitions_and_defaults() {
     assert!(s.undo_send.is_none() && s.hovered_tooltip.is_none());
     assert!(s.selected_folder.is_none() && s.selected_tag.is_none());
     assert!(s.rules.is_empty() && s.selected_rule_id.is_none());
-    assert!(!s.show_remote_images && !s.quotes_expanded);
+    assert!(!s.quotes_expanded);
     assert!(s.status_notice.is_none() && s.pending_effects.is_empty());
     assert_eq!(s.settings.density, Density::Spacious);
     assert_eq!(s.palette(), palette(ThemeMode::CleanLight));
@@ -87,12 +87,11 @@ fn list_selection_overlays_and_unread_count() {
     s.swipe_row("m-7");
     assert_eq!(s.swiped_row.as_ref().map(MessageId::as_str), Some("m-7"));
     s.select_message(detail_of(s.messages[0].clone()));
-    s.show_remote_images = true;
     s.quotes_expanded = true;
     assert!(s.selected_message.is_some() && s.swiped_row.is_none());
     assert_eq!(s.unread_count(), 1);
     s.select_message(detail_of(s.messages[1].clone()));
-    assert!(!s.show_remote_images && !s.quotes_expanded);
+    assert!(!s.quotes_expanded);
     s.clear_selected_message();
     assert!(s.selected_message.is_none());
     s.open_command_palette();

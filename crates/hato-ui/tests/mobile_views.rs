@@ -12,8 +12,8 @@ fn inbox_stage(state: &AppState, _: &mut Cx<AppState>) -> El {
     mobile_inbox_view(state, &palette(state.settings.theme))
 }
 
-fn reader_stage(state: &AppState, _: &mut Cx<AppState>) -> El {
-    mobile_reader_view(state, &palette(state.settings.theme))
+fn reader_stage(state: &AppState, cx: &mut Cx<AppState>) -> El {
+    mobile_reader_view(state, &palette(state.settings.theme), cx.env().scale)
 }
 
 fn drawer_stage(state: &AppState, _: &mut Cx<AppState>) -> El {
@@ -177,8 +177,6 @@ fn mobile_reader_actions_quotes_privacy_and_star() {
     click(&mut rt, "mobile-action-star");
     assert_eq!(rt.state.drain_effects(), vec![UiEffect::ToggleStar(MessageId::new("m-1"))]);
     assert!(rt.state.selected_message.as_ref().is_some_and(|d| d.summary.is_starred));
-    click(&mut rt, "mobile-remote-toggle");
-    assert!(rt.state.show_remote_images);
     click(&mut rt, "mobile-reader-more");
     assert!(rt.state.quotes_expanded);
     click(&mut rt, "mobile-action-reply-all");
